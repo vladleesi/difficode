@@ -20,12 +20,12 @@ const time = (page) => video(page).evaluate((v) => v.currentTime);
 test('the install command is shown and can be copied', async ({ page, site, browserName }) => {
   const copy = page.locator('.hero .copy');
   await page.goto(site);
-  await expect(page.locator('#install-command')).toHaveText('npm install -g github:vladleesi/difficode');
+  await expect(page.locator('#install-command')).toHaveText('npm install -g difficode');
   if (browserName === 'chromium') await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await copy.click();
   await expect(copy).toHaveText(/Copied|Selected/);
   if (browserName === 'chromium') {
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('npm install -g github:vladleesi/difficode');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('npm install -g difficode');
   }
   await expect(copy).toHaveText('Copy');
 });

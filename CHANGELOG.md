@@ -16,6 +16,8 @@ Versions follow [Semantic Versioning](https://semver.org).
 - Line numbers, code comments, changed words and small labels are easier to read in both themes. The page fits a phone screen,
   and code lines are tall enough to tap there.
 - Licensed under MIT.
+- On npm: `npm install -g difficode` installs the last release. The old command, straight from GitHub,
+  fails with npm 12.
 - Each release has a package to install a fixed version from.
 
 ## 0.1.0

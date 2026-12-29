@@ -14,7 +14,7 @@ gets the review in its terminal and starts fixing.
 ## Install
 
 ```sh
-npm install -g github:vladleesi/difficode
+npm install -g difficode
 ```
 
 You need [Node](https://nodejs.org) 20.12 or newer and git. Works on macOS, Linux and Windows,
