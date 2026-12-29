@@ -1,5 +1,5 @@
-// Publishes the version in package.json as a tag and a GitHub release, once. CI runs it on main
-// after every check has passed. Usage: node scripts/release.mjs [--check]
+// Publishes the version in package.json to npm and as a tag and a GitHub release, once. CI runs it
+// on main after every check has passed, and npm trusts that workflow, so there is no token. Usage: node scripts/release.mjs [--check]
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
@@ -39,7 +39,7 @@ export function notesFor(changelog, version) {
 async function main(checkOnly) {
   const run = (cmd, ...args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
   const read = (name) => readFile(new URL(`../${name}`, import.meta.url), 'utf8');
-  const { version } = JSON.parse(await read('package.json'));
+  const { name, version } = JSON.parse(await read('package.json'));
   const lock = JSON.parse(await read('package-lock.json'));
   if (lock.version !== version) throw new Error(`package-lock.json says ${lock.version}, package.json ${version}. Run npm install.`);
   const notes = notesFor(await read('CHANGELOG.md'), version);
@@ -49,6 +49,9 @@ async function main(checkOnly) {
   if (checkOnly) return console.log(`v${version} will be released.`);
 
   const [{ filename }] = JSON.parse(run('npm', 'pack', '--json'));
+  // npm goes first and may already have the version: a release that failed half-way can run again.
+  const published = [].concat(JSON.parse(run('npm', 'view', name, 'versions', '--json')));
+  if (!published.includes(version)) console.log(run('npm', 'publish', `./${filename}`, '--access', 'public'));
   const commit = run('git', 'rev-parse', 'HEAD');
   console.log(run('gh', 'release', 'create', `v${version}`, filename, '--target', commit, '--title', version, '--notes', notes));
 }

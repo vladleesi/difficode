@@ -92,6 +92,7 @@ jobs:
       group: release
     permissions:
       contents: write
+      id-token: write # npm accepts this workflow instead of a token
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -100,7 +101,7 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      # Tags and releases the version in package.json. Does nothing when it is already released.
+      # Publishes the version in package.json to npm and GitHub. Does nothing when it is already released.
       - run: node scripts/release.mjs
         env:
           GH_TOKEN: ${{ github.token }}

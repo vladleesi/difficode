@@ -41,7 +41,13 @@ test('the script publishes a new version once, with its package and notes', { sk
       await writeFile(path.join(bin, name), `#!/bin/sh\n${body}\n`);
       await chmod(path.join(bin, name), 0o755);
     };
-    await script('npm', `echo '[{"filename":"difficode.tgz"}]'`);
+    const published = path.join(bin, 'npm.txt');
+    const npmHas = (versions) => script('npm', `case "$1" in
+      pack) echo '[{"filename":"difficode.tgz"}]';;
+      view) echo '${JSON.stringify(versions)}';;
+      publish) printf '%s ' "$@" > "${published}"; echo published;;
+    esac`);
+    await npmHas(['0.0.1']);
     await script('gh', `printf '%s\\n' "$@" > "${calls}"; echo https://example.com/release`);
     const release = async (tag, ...args) => {
       await script('git', `case "$1" in ls-remote) printf 'abc\\trefs/tags/${tag}\\n';; *) echo c0ffee;; esac`);
@@ -56,11 +62,20 @@ test('the script publishes a new version once, with its package and notes', { sk
     const older = await release('v999.0.0');
     assert.equal(older.code, 1);
     assert.match(older.stderr, /^release: .* is lower than the released 999\.0\.0/);
-    await assert.rejects(readFile(calls), 'nothing was published so far');
+    await assert.rejects(readFile(calls), 'nothing was released so far');
+    await assert.rejects(readFile(published), 'nothing was published so far');
 
-    assert.equal((await release('v0.0.1')).stdout, 'https://example.com/release\n');
+    assert.equal((await release('v0.0.1')).stdout, 'published\nhttps://example.com/release\n');
+    assert.equal(await readFile(published, 'utf8'), 'publish ./difficode.tgz --access public ');
     const args = (await readFile(calls, 'utf8')).split('\n');
     assert.deepEqual(args.slice(0, 9), ['release', 'create', `v${version}`, 'difficode.tgz', '--target', 'c0ffee', '--title', version, '--notes']);
+
+    await rm(published);
+    for (const versions of [version, ['0.0.1', version]]) {
+      await npmHas(versions);
+      assert.equal((await release('v0.0.1')).stdout, 'https://example.com/release\n');
+      await assert.rejects(readFile(published), 'a version npm already has is not published again');
+    }
   } finally {
     await rm(bin, { recursive: true, force: true });
   }
