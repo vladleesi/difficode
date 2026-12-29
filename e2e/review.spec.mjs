@@ -40,10 +40,12 @@ const test = base.extend({
 
     await use({ done });
 
+    // Taken before the server stops: a draft save still on its way would fail after that.
+    const logged = [...errors];
     child.kill();
     await done;
     await rm(tmp, { recursive: true, force: true, maxRetries: 10 });
-    expect(errors, 'the page logged no errors').toEqual([]);
+    expect(logged, 'the page logged no errors').toEqual([]);
   },
 });
 
