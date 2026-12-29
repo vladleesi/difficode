@@ -252,19 +252,56 @@ svg.i {
   fill: var(--mark);
 }
 .where {
+  position: relative;
+  display: flex;
   flex: 1;
+  align-items: center;
+  gap: 10px;
   min-inline-size: 0;
-  overflow: hidden;
   color: var(--soft);
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+.where b,
+.where .branch span,
+.where .compare {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .where b {
   color: var(--text);
-  font-weight: 560;
+  font-weight: 590;
 }
-.where code {
-  font-size: 12.5px;
+.where .branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-inline-size: 44px;
+  padding: 3px 9px 3px 6px;
+  border-radius: 7px;
+  background: var(--wash);
+  color: var(--text);
+}
+.where .i {
+  inline-size: 14px;
+  block-size: 14px;
+  color: var(--soft);
+}
+.where .compare {
+  flex-shrink: 0.2; /* long names give way first */
+}
+.where .compare .i {
+  margin-inline: 6px;
+  vertical-align: -2px;
+}
+.where .compare span {
+  color: var(--text);
+}
+.unseen {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 .top-actions {
   margin-inline-start: auto;

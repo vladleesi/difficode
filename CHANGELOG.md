@@ -6,6 +6,7 @@ Versions follow [Semantic Versioning](https://semver.org).
 
 - The "Viewed" checkbox is larger and softer, turns yellow like the progress bar, and draws its tick.
   With reduced motion it changes at once.
+- The top bar shows the branch and what is compared in one clear line, and shortens long names.
 - The landing page answers common questions, and links to it show a preview picture.
 
 ## 0.2.0

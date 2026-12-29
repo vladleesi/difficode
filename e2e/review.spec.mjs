@@ -190,3 +190,14 @@ test('the viewed checkbox works from the label and the keyboard, and keeps still
   await page.emulateMedia({ reducedMotion: 'reduce' });
   expect(await moves()).toBe(false);
 });
+
+test('the top bar names the branch and what is compared, also when names are long', async ({ page, review }) => {
+  void review;
+  const where = page.locator('#where');
+  await expect(where).toHaveText(/ on main, HEAD to working tree$/);
+  await expect(where).toHaveAttribute('title', / on main, HEAD → working tree$/);
+  await where.evaluate((el) => (el.querySelector('.branch span').textContent = 'feature/'.repeat(30)));
+  const [line, actions] = await Promise.all([where.locator('.compare').boundingBox(), page.locator('.top-actions').boundingBox()]);
+  expect(line.x + line.width).toBeLessThanOrEqual(actions.x);
+  expect(line.width, 'the comparison is not squeezed away').toBeGreaterThan(100);
+});

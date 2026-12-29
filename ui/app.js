@@ -11,6 +11,8 @@
     chevron: 'M6 3.5 10.5 8 6 12.5',
     comment: 'M2.5 3h11v8H7.5l-3 2.5V11h-2z',
     check: 'M3 8.5 6.5 12 13 4.5',
+    arrow: 'M3 8h9.5M9 4.5 12.5 8 9 11.5',
+    branch: 'M5 5.4v5.2M5 2.2a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2M5 10.6a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2M11 3.4a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2M11 6.6C11 9 5 8.2 5 10.6',
   };
   const STEP = 20; // lines revealed per click on a long gap
   const SMALL_GAP = 40; // gaps up to this size open in one click
@@ -1601,13 +1603,12 @@
     document.title = `${model.repo} · difficode`;
     $('where').replaceChildren(
       h('b', {}, model.repo),
-      ' on ',
-      h('code', {}, model.branch),
-      ', ',
-      h('code', {}, model.compare.from),
-      ' → ',
-      h('code', {}, model.compare.to),
+      h('span', { class: 'unseen' }, ' on '),
+      h('span', { class: 'branch' }, icon('branch'), h('span', {}, model.branch)),
+      h('span', { class: 'unseen' }, ', '),
+      h('span', { class: 'compare' }, model.compare.from, h('span', { class: 'unseen' }, ' to '), icon('arrow'), h('span', {}, model.compare.to)),
     );
+    $('where').title = `${model.repo} on ${model.branch}, ${model.compare.from} → ${model.compare.to}`;
     $('finish').disabled = false;
     renderMain();
     setCurrent(S.files.find((f) => !S.viewed.has(f.path)) || S.files[0]);
