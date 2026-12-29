@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -30,7 +30,10 @@ async function makeRepo(name, { changed = true } = {}) {
 }
 
 function start(cwd, ...args) {
-  const child = spawn(process.execPath, [BIN, ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+  return startWith(process.env, cwd, ...args);
+}
+function startWith(env, cwd, ...args) {
+  const child = spawn(process.execPath, [BIN, ...args], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
   const run = { child, stdout: '', stderr: '' };
   child.stdout.setEncoding('utf8').on('data', (s) => (run.stdout += s));
   child.stderr.setEncoding('utf8').on('data', (s) => (run.stderr += s));
@@ -165,4 +168,92 @@ test('stop ends a session, and a new session replaces the one before', async () 
   } finally {
     await cli(repo, 'stop');
   }
+});
+
+test('agent input that cannot be used is refused with the reason', async () => {
+  const repo = await makeRepo('bad-input');
+  const input = async (name, text) => {
+    await writeFile(path.join(tmp, name), text);
+    return `../${name}`;
+  };
+  const cases = [
+    [['--summary', '@../missing.md'], /--summary: cannot read \.\.\/missing\.md/],
+    [['--notes', '../missing.json'], /--notes: cannot read .* as JSON/],
+    [['--notes', await input('half.json', '[{ "path":')], /--notes: cannot read .* as JSON/],
+    [['--notes', await input('object.json', '{}')], /--notes: /],
+    [['--context=-1'], /--context must be a number/],
+    [['wait', '--format', 'xml'], /--format must be md or json/],
+    [['wait', '--timeout', 'soon'], /--timeout must be a number/],
+  ];
+  for (const [args, message] of cases) {
+    const run = await cli(repo, ...args);
+    assert.equal(run.code, 2, args.join(' '));
+    assert.match(run.stderr, message);
+    assert.equal(run.stdout, '');
+  }
+});
+
+test('a note that fits no line is reported, and the review still starts', async () => {
+  const repo = await makeRepo('stray-note');
+  await writeFile(path.join(tmp, 'stray.json'), JSON.stringify([{ path: 'gone.txt', line: 1, body: 'Where?' }]));
+  const run = start(repo, '--port', '0', '--notes', '../stray.json');
+  await reviewAt(await linkFrom(run));
+  const { code, stderr } = await run.done;
+  assert.equal(code, 0);
+  assert.match(stderr, /note .*gone\.txt/);
+});
+
+test('wait can print a sent review again, in either format, and says when its file is gone', async () => {
+  const repo = await makeRepo('again');
+  await reviewAt((await cli(repo, '--detach', '--port', '0')).stdout.trim());
+  assert.match((await cli(repo, 'wait')).stdout, /^# Code review: changes requested\n/);
+  assert.equal(JSON.parse((await cli(repo, 'wait', '--format', 'json')).stdout).verdict, 'changes');
+  await rm(path.join(repo, '.git', 'difficode', 'review.md'));
+  const gone = await cli(repo, 'wait');
+  assert.equal(gone.code, 4);
+  assert.match(gone.stderr, /review\.md is missing/);
+});
+
+test('a session whose process died counts as ended', async () => {
+  const repo = await makeRepo('died');
+  const dead = spawn(process.execPath, ['-e', '']);
+  await new Promise((resolve) => dead.on('close', resolve));
+  await mkdir(path.join(repo, '.git', 'difficode'), { recursive: true });
+  await writeFile(path.join(repo, '.git', 'difficode', 'session.json'), JSON.stringify({ id: 'x', pid: dead.pid, port: 1, url: 'http://127.0.0.1:1/open/x', state: 'open' }));
+  const waited = await cli(repo, 'wait');
+  assert.equal(waited.code, 4);
+  assert.match(waited.stderr, /ended without a review/);
+  assert.equal((await cli(repo, 'stop')).code, 4);
+});
+
+test('--open hands the link to the system, and a missing opener is only a note', { skip: process.platform === 'win32' }, async () => {
+  const repo = await makeRepo('open');
+  const bin = path.join(tmp, 'bin');
+  const opened = path.join(tmp, 'opened.txt');
+  await mkdir(bin);
+  const git = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  const script = async (name, body) => {
+    await writeFile(path.join(bin, name), `#!/bin/sh\n${body}\n`);
+    await chmod(path.join(bin, name), 0o755);
+  };
+  await script('git', `exec "${git}" "$@"`);
+  const env = { ...process.env, PATH: bin };
+
+  const without = startWith(env, repo, '--open', '--port', '0');
+  await reviewAt(await linkFrom(without));
+  const plain = await without.done;
+  assert.equal(plain.code, 0);
+  assert.match(plain.stderr, /could not open the browser .* Open the link yourself/);
+
+  await script(process.platform === 'darwin' ? 'open' : 'xdg-open', `printf %s "$1" > "${opened}"`);
+  const run = startWith(env, repo, '--open', '--port', '0');
+  const link = await linkFrom(run);
+  let seen = '';
+  for (let i = 0; i < 100 && seen !== link; i++) {
+    seen = await readFile(opened, 'utf8').catch(() => '');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.equal(seen, link);
+  await reviewAt(link);
+  assert.equal((await run.done).code, 0);
 });

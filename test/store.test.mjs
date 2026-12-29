@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -32,6 +32,21 @@ test('missing or broken state reads as null', async () => {
     assert.equal(await store.readText('none.md'), null);
     await store.write('bad.json', '{ half');
     assert.equal(await store.readJson('bad.json'), null);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a write that cannot land fails and leaves no temporary file', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'difficode-store-'));
+  try {
+    const store = openStore(dir);
+    await mkdir(store.path(path.join('taken.json', 'inside')), { recursive: true });
+    await assert.rejects(store.write('taken.json', {}));
+    assert.deepEqual(await readdir(store.dir), ['taken.json']);
+    await store.write('gone.json', {});
+    await store.remove('gone.json');
+    assert.equal(await store.readText('gone.json'), null);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

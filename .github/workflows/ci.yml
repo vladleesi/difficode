@@ -34,6 +34,9 @@ jobs:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
       - run: npm test
+      # The limits need a newer Node than the oldest one supported, so one job checks them.
+      - run: npm run coverage
+        if: matrix.os == 'ubuntu' && matrix.node == '24'
 
   browsers:
     name: Chromium, Firefox, WebKit (${{ matrix.os }})
