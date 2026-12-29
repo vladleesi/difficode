@@ -20,7 +20,7 @@
   --sheet: #fcfdfb;
   --text: #171a16;
   --soft: #5a6257;
-  --faint: #8d9589;
+  --faint: #697066;
   --wash: #e4e8df;
   --mark: #ffd633;
   --on-mark: #1f1a00;
@@ -28,10 +28,10 @@
   --tile: #171a16;
   --add: #e3f5e5;
   --add-num: #cfecd3;
-  --add-ink: #1a7a36;
+  --add-ink: #197333;
   --del: #fce8e6;
   --del-num: #f8d4d0;
-  --del-ink: #b93227;
+  --del-ink: #ae2f25;
   --sans: "Google Sans Flex", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --side: min(5vw, 3rem);
@@ -42,7 +42,7 @@
   --sheet: #1b1e1a;
   --text: #e8ebe3;
   --soft: #a2aa9d;
-  --faint: #6d7569;
+  --faint: #858c81;
   --wash: #272b25;
   --focus: #ffd633;
   --tile: #2d322b;
@@ -61,7 +61,7 @@
     --sheet: #1b1e1a;
     --text: #e8ebe3;
     --soft: #a2aa9d;
-    --faint: #6d7569;
+    --faint: #858c81;
     --wash: #272b25;
     --focus: #ffd633;
     --tile: #2d322b;
@@ -79,10 +79,8 @@
 *::after {
   box-sizing: border-box;
 }
-/* One centered screen: the name, one sentence, the command. Links sit in a quiet corner. */
+/* Two centered screens: the name, one sentence and the command, then a recorded review. */
 body {
-  display: grid;
-  min-block-size: 100svh;
   margin: 0;
   background: var(--paper);
   color: var(--text);
@@ -90,6 +88,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 h1,
+h2,
 p {
   margin: 0;
 }
@@ -158,10 +157,11 @@ a:hover {
   display: none; /* the switch needs JavaScript */
 }
 
-main {
+main > section {
   display: grid;
   justify-items: center;
   align-content: center;
+  min-block-size: 100svh;
   padding: 5rem var(--side) 4rem;
   text-align: center;
 }
@@ -247,7 +247,95 @@ h1 {
   font-size: 0.9em;
 }
 
+.film {
+  --film-text: 19rem; /* everything on this screen except the video */
+}
+h2 {
+  font-size: clamp(1.4rem, 5vw, 2.75rem);
+  font-weight: 430;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+.film p {
+  max-inline-size: 42rem;
+  margin-block: 0.9rem clamp(1.25rem, 3.5vh, 2rem);
+  color: var(--soft);
+  text-wrap: pretty;
+}
+.player {
+  position: relative;
+  inline-size: min(100%, 75rem, max(20rem, (100svh - var(--film-text)) * 1.6));
+}
+.player video {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  aspect-ratio: 8 / 5;
+  border-radius: 0.7rem;
+  background: var(--wash);
+}
+.player video:fullscreen {
+  border-radius: 0;
+}
+.player-buttons {
+  position: absolute;
+  inset: auto 0.5rem 0.5rem auto;
+  display: flex;
+}
+.player-buttons[hidden],
+.player [hidden] {
+  display: none;
+}
+/* A round 36px button in a 44px target. */
+.player-buttons button {
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  border: 4px solid transparent;
+  border-radius: 50%;
+  background: #fcfdfb padding-box; /* the recording looks the same in both themes, so these do too */
+  color: #171a16;
+  cursor: pointer;
+  transition: scale 0.12s;
+}
+.player-buttons button:hover {
+  background-color: var(--mark);
+  color: var(--on-mark);
+}
+.player-buttons button:active {
+  scale: 0.94;
+}
+.player-buttons svg {
+  inline-size: 1rem;
+  block-size: 1rem;
+  fill: currentColor;
+}
+.player-buttons .line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.player:not(.playing) .to-pause,
+.player.playing .to-play {
+  display: none;
+}
+
 @media (max-width: 34rem) {
+  /* Below the recording, where they hide nothing of the small picture. */
+  .player-buttons {
+    position: static;
+    justify-content: center;
+    margin-block-start: 0.5rem;
+  }
+  .player-buttons button {
+    background-color: var(--wash);
+    color: var(--text);
+  }
   .command {
     flex-direction: column;
     align-items: stretch;
@@ -256,6 +344,11 @@ h1 {
   }
   .command code {
     font-size: clamp(0.62rem, 3.2vw, 0.9rem); /* one line down to 320px; wraps when text is enlarged */
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
   }
 }
 @media (prefers-reduced-motion: reduce) {

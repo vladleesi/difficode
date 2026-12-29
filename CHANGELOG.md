@@ -8,8 +8,11 @@ Versions follow [Semantic Versioning](https://semver.org).
   console window opens, and saving a review no longer fails while `difficode wait` reads it.
 - Works in Safari and Firefox. In Safari, line numbers stay out of copied code, and "Delete for
   good?" goes back to "Delete" when you click elsewhere.
+- "Send now and close tab" sends the review without the 10-second wait and closes the tab.
 - Undo no longer reports success when the review is already on its way to the agent.
 - A comment box opened near the bottom of the window scrolls into view.
+- Line numbers and small labels are easier to read in both themes. The page fits a phone screen,
+  and code lines are tall enough to tap there.
 - Licensed under MIT.
 - Each release has a package to install a fixed version from.
 

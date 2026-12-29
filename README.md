@@ -1,3 +1,5 @@
+<img src="site/mark.svg" width="64" height="64" alt="">
+
 # difficode
 
 [![CI](https://img.shields.io/github/actions/workflow/status/vladleesi/difficode/ci.yml?branch=main&style=for-the-badge&label=checks)](https://github.com/vladleesi/difficode/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/vladleesi/difficode?style=for-the-badge&color=ffd633)](https://github.com/vladleesi/difficode/releases/latest) [![MIT](https://img.shields.io/github/license/vladleesi/difficode?style=for-the-badge&color=171a16)](LICENSE)
@@ -32,7 +34,8 @@ difficode --staged       # staged changes
 - **Comment** by clicking a line number. Drag for a range.
 - **Answer** the notes your agent left on its own code.
 - **Tick Viewed** as you go. Files that don't change stay ticked in the next round.
-- **Changed your mind?** You have 10 seconds to undo after you submit.
+- **Changed your mind?** You have 10 seconds to undo after you submit, or send it
+  right away and close the tab.
 
 Press `?` for the keyboard shortcuts. There is a dark theme too.
 
@@ -41,13 +44,15 @@ Press `?` for the keyboard shortcuts. There is a dark theme too.
 Paste this into `AGENTS.md` or `CLAUDE.md`:
 
 ```md
-When a change is ready for review, run `difficode --detach` and give me the link it prints.
-Then run `difficode wait`. If it exits with code 3, run it again. Act on the review it prints:
-"approved" means continue, "changes requested" means fix every open thread first, and
-"comments only" means answer the questions before changing code.
+When a change is ready for review, run `difficode --detach`, then start `difficode wait` in the
+background. End your message with a short report and the link, so I can open it. If you can't run
+commands in the background, send me the link in a message before you wait. If `difficode wait`
+exits with code 3, run it again. When the review arrives, act on it: "approved" means continue,
+"changes requested" means fix every open thread first, and "comments only" means answer the
+questions before changing code.
 ```
 
-Using [agent-guidelines](https://github.com/vladleesi/agent-guidelines) 4.14 or newer? It is
+Using [agent-guidelines](https://github.com/vladleesi/agent-guidelines) 4.14.1 or newer? It is
 already in there.
 
 The review comes back as Markdown, with the code next to every comment, or as JSON with
@@ -64,7 +69,9 @@ no dependencies to audit.
 
 ```sh
 npm test                                             # no install needed
+npm run coverage                                     # the same with limits, on Node 24
 npm ci && npx playwright install && npm run test:browser
+npm run site                                         # the landing page on port 8000
 scripts/sample-repo.sh /tmp/sample && (cd /tmp/sample && difficode)
 ```
 

@@ -20,21 +20,45 @@
     </nav>
 
     <main>
-      <a class="brand" href="./" rel="home">
-        <svg viewBox="0 0 22 22" aria-hidden="true">
-          <rect class="mark-tile" width="22" height="22" rx="5.5"/>
-          <rect class="mark-old" x="5" y="6.6" width="7" height="3" rx=".6"/>
-          <rect class="mark-new" x="5" y="12.4" width="12" height="3" rx=".6"/>
-        </svg>
-        <span>difficode</span>
-      </a>
-      <h1>Review your agent's changes in the browser.</h1>
-      <p class="lead">Run <code>difficode</code> in the repository and open the link it prints. Comment on lines, submit, and the review is printed in the agent's terminal.</p>
-      <div class="command">
-        <code id="install-command">npm install -g github:vladleesi/difficode</code>
-        <button type="button" id="copy" data-copy="install-command">Copy</button>
-      </div>
-      <p class="note">Needs Node 20.12 or newer and git.</p>
+      <section class="hero">
+        <a class="brand" href="./" rel="home">
+          <svg viewBox="0 0 22 22" aria-hidden="true">
+            <rect class="mark-tile" width="22" height="22" rx="5.5"/>
+            <rect class="mark-old" x="5" y="6.6" width="7" height="3" rx=".6"/>
+            <rect class="mark-new" x="5" y="12.4" width="12" height="3" rx=".6"/>
+          </svg>
+          <span>difficode</span>
+        </a>
+        <h1>Review your agent's changes in the browser.</h1>
+        <p class="lead">Run <code>difficode</code> in the repository and open the link it prints. Comment on lines, submit, and the review is printed in the agent's terminal.</p>
+        <div class="command">
+          <code id="install-command">npm install -g github:vladleesi/difficode</code>
+          <button type="button" id="copy" data-copy="install-command">Copy</button>
+        </div>
+        <p class="note">Needs Node 20.12 or newer and git. <a href="#film">Watch a review</a></p>
+      </section>
+
+      <section class="film" id="film" aria-labelledby="film-title">
+        <h2 id="film-title">A review with Claude Code</h2>
+        <p id="film-text">Claude changes a sample project and gives a link. The change gets two comments in the browser, and Claude fixes both. The waiting is cut out.</p>
+        <div class="player">
+          <!-- The controls are for pages without JavaScript. site.js puts its two buttons in their place. -->
+          <video controls muted loop playsinline loading="lazy" preload="none" width="1200" height="750" poster="poster.webp" aria-labelledby="film-title" aria-describedby="film-text">
+            <source src="review.webm" type='video/webm; codecs="av01.0.08M.08"'>
+            <source src="review.mp4" type="video/mp4">
+            <a href="review.mp4">Download the video</a>
+          </video>
+          <div class="player-buttons" hidden>
+            <button type="button" id="play" aria-label="Play the recording">
+              <svg class="to-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.2 3.2v9.6L12.8 8Z"/></svg>
+              <svg class="to-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.4 3.2h2.4v9.6H4.4zM9.2 3.2h2.4v9.6H9.2z"/></svg>
+            </button>
+            <button type="button" id="full" aria-label="Show the recording full screen">
+              <svg class="line" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.8 2.8h3.4v3.4M6.2 13.2H2.8V9.8M13.2 2.8 9.4 6.6M2.8 13.2l3.8-3.8"/></svg>
+            </button>
+          </div>
+        </div>
+      </section>
     </main>
   </body>
 </html>
