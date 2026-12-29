@@ -574,6 +574,24 @@ main:focus {
   font-size: 15px;
   line-height: 1.55;
 }
+.round {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.round h2 {
+  flex-basis: 100%;
+  margin: 0;
+}
+.round p {
+  flex: 1 1 280px; /* the button goes below when there is no room beside it */
+  font-size: 15px;
+}
+.tag.new {
+  background: var(--mark);
+  color: var(--on-mark);
+}
 .state {
   display: grid;
   align-content: center;
@@ -960,6 +978,22 @@ tr.trow td {
   margin-block-end: 4px;
   color: var(--soft);
   font-size: 12.5px;
+}
+/* Without the colours of the diff, so nobody takes it for code that is still there. */
+.old-code {
+  margin-block: 4px 8px;
+  padding-block: 8px;
+  color: var(--soft);
+  border-radius: 8px;
+  background: var(--wash);
+  font: 12.5px/20px var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+}
+.old-code span {
+  display: block;
+  padding-inline: 12px;
 }
 .comment + .comment {
   margin-block-start: 12px;

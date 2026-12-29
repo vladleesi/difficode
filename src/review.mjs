@@ -7,7 +7,7 @@ const MAX_BODY = 20_000;
 const MAX_THREADS = 2_000;
 const MAX_COMMENTS = 200;
 const MAX_QUOTE_ROWS = 40;
-const MAX_QUOTE_TEXT = 2_000;
+export const MAX_QUOTE_TEXT = 2_000;
 
 const text = (value, max) => (typeof value === 'string' ? value.slice(0, max) : '');
 const id = (value) => (typeof value === 'string' && /^[\w-]{1,64}$/.test(value) ? value : null);
@@ -52,6 +52,7 @@ export function normalizeReview(input, model) {
         author: c.author === 'agent' ? 'agent' : 'you',
         body,
         at: Number.isFinite(c.at) ? c.at : 0,
+        ...(c.sent === true ? { sent: true } : {}), // the agent got it with an earlier review
       });
     }
     if (comments.length === 0) continue;
@@ -65,11 +66,13 @@ export function normalizeReview(input, model) {
       start: start && end ? start : null,
       end: start && end ? end : null,
       resolved: raw.resolved === true,
-      quote: start && end ? quoteRows(raw.quote) : [],
+      quote: [],
       comments,
     };
     const outdated = text(raw.outdated, 300) || (!known && typeof raw.path === 'string' ? raw.path.slice(0, 300) : '');
     if (outdated) thread.outdated = outdated;
+    // Without its place, the code is what tells the reader what the thread was about.
+    if (thread.start || outdated) thread.quote = quoteRows(raw.quote);
     threads.push(thread);
   }
   return {
@@ -80,15 +83,23 @@ export function normalizeReview(input, model) {
   };
 }
 
-/** Turns the agent's `--notes` entries into threads the reviewer can answer. */
+/** Turns the agent's `--notes` into threads the reviewer can answer, and into replies to threads that are open. */
 export function threadsFromNotes(notes, model) {
   if (!Array.isArray(notes)) throw new TypeError('Notes must be a JSON array of { path, line, body }.');
   const paths = new Set(model.files.map((f) => f.path));
   const threads = [];
+  const replies = [];
   const skipped = [];
   notes.forEach((note, index) => {
     const body = text(note?.body, MAX_BODY).trim();
     if (!body) return skipped.push(`#${index + 1}: no body`);
+    if (note.thread !== undefined) {
+      const thread = id(note.thread);
+      if (!thread) return skipped.push(`#${index + 1}: "thread" is not a thread id`);
+      // The same answer keeps its id, so opening the review again does not repeat it.
+      const key = createHash('sha1').update(JSON.stringify([thread, body])).digest('hex').slice(0, 12);
+      return replies.push({ thread, number: index + 1, comment: { id: `reply-${key}`, author: 'agent', body, at: 0 } });
+    }
     // The id follows the note's content, so a reply saved in a draft never attaches to a different note.
     const key = createHash('sha1').update(JSON.stringify([note.path, note.side, note.line, note.endLine, body]));
     const threadId = `agent-${key.digest('hex').slice(0, 12)}`;
@@ -116,7 +127,7 @@ export function threadsFromNotes(notes, model) {
     }
     threads.push(thread);
   });
-  return { threads, skipped };
+  return { threads, replies, skipped };
 }
 
 function where(thread) {
@@ -142,10 +153,12 @@ function fence(rows) {
 
 function threadBlock(thread, number) {
   const out = [`### ${number}. ${where(thread)}`, ''];
+  const earlier = thread.comments.some((c) => c.sent);
+  if (!thread.resolved) out.push(`Thread \`${thread.id}\`${earlier ? ', still open from an earlier review' : ''}`, '');
   if (thread.quote.length) out.push(fence(thread.quote), '');
   for (const c of thread.comments) {
     const who = c.author === 'agent' ? 'Agent' : 'Reviewer';
-    out.push(`- **${who}:** ${c.body.replace(/\n/g, '\n  ')}`);
+    out.push(`- **${who}${earlier && !c.sent ? ' (new)' : ''}:** ${c.body.replace(/\n/g, '\n  ')}`);
   }
   out.push('');
   return out;
@@ -205,6 +218,16 @@ export function formatMarkdown(result) {
   if (result.unansweredAgentNotes > 0) {
     const count = result.unansweredAgentNotes;
     out.push(`${count} agent ${count === 1 ? 'note' : 'notes'} got no reply.`, '');
+  }
+  if (open.length) {
+    out.push('## Next round', '');
+    if (result.verdict === 'approve') out.push('The open threads do not block the approval.', '');
+    out.push(
+      'Open threads come back to the reviewer. Answer each one with what you did, or why not: write',
+      '`[{ "thread": "<id>", "body": "<answer>" }]` to a JSON file outside the repository and open the next review',
+      'with `--notes <file>`.',
+      '',
+    );
   }
   return out.join('\n').replace(/\n+$/, '\n');
 }

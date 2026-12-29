@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { collect, findGitDir, GitError } from './git.mjs';
 import { threadsFromNotes } from './review.mjs';
+import { isAnswered, isCarried, reconcileDraft } from './rounds.mjs';
 import { startServer } from './server.mjs';
 import { openStore } from './store.mjs';
 
@@ -34,6 +35,7 @@ What is reviewed
 Options
   --summary <text|@file>  Agent's summary, shown above the diff
   --notes <file>          Agent's inline notes as JSON: [{ "path", "line", "endLine"?, "side"?, "body" }]
+                          Answers to open threads go in the same list: { "thread", "body" }
   --detach                Start in the background, print the link and return
   --open                  Open the link in the default browser as well
   --format <md|json>      Format of the printed review (default md)
@@ -164,6 +166,7 @@ async function readAgentInput(values, model) {
     });
   }
   let threads = [];
+  let replies = [];
   if (values.notes) {
     let notes;
     try {
@@ -173,13 +176,27 @@ async function readAgentInput(values, model) {
     }
     try {
       const parsed = threadsFromNotes(notes, model);
-      threads = parsed.threads;
+      ({ threads, replies } = parsed);
       for (const line of parsed.skipped) log(`note ${line}`);
     } catch (err) {
       throw new UsageError(`--notes: ${err.message}`);
     }
   }
-  return { summary: summary.trim().slice(0, 20_000), threads };
+  return { summary: summary.trim().slice(0, 20_000), threads, replies };
+}
+
+/** Says which threads of the last review come back, and which of them the agent has not answered. */
+async function describeRound(store, model, agent, readNewSide) {
+  const { review } = await reconcileDraft(await store.readJson('draft.json'), model, agent, readNewSide);
+  const { threads } = review;
+  for (const { thread, number: n } of agent.replies) {
+    if (!threads.some((t) => t.id === thread)) log(`note #${n}: no open thread ${thread}, shown as a general note`);
+  }
+  const open = threads.filter((t) => isCarried(t) && !t.resolved);
+  if (!open.length) return;
+  const silent = open.filter((t) => !isAnswered(t)).map((t) => t.id);
+  const count = `${open.length} open ${open.length === 1 ? 'thread' : 'threads'} from the last review`;
+  log(silent.length ? `${count}, not answered yet: ${silent.join(', ')}. Answer with --notes.` : `${count}, all answered.`);
 }
 
 function describe(model) {
@@ -221,6 +238,7 @@ async function review(argv, values, positionals) {
       const session = await store.readJson('session.json');
       if (session?.nonce === nonce) {
         log(describe(model));
+        await describeRound(store, model, agent, readNewSide);
         process.stdout.write(`${session.url}\n`);
         log('give this link to the reviewer, then run `difficode wait` for the review.');
         return EXIT.ok;
@@ -255,6 +273,7 @@ async function review(argv, values, positionals) {
 
   if (!values.child) {
     log(describe(model));
+    await describeRound(store, model, agent, readNewSide);
     log(`review at ${server.url}`);
     log('waiting for the review. Ctrl+C cancels.');
   }

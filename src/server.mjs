@@ -5,6 +5,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { buildResult, formatMarkdown, normalizeReview } from './review.mjs';
+import { openThreads, reconcileDraft } from './rounds.mjs';
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -35,49 +36,10 @@ function sameSecret(a, b) {
 }
 
 /**
- * Carries a saved draft over to the diff being served now. "Viewed" survives only for files
- * whose patch is unchanged, and a comment on a changed file moves to file level with a note of
- * where it was, because its line may no longer exist.
- */
-export function reconcileDraft(draft, model, agentThreads) {
-  const byPath = new Map(model.files.map((f) => [f.path, f]));
-  const hashes = draft?.hashes && typeof draft.hashes === 'object' ? draft.hashes : {};
-  const unchanged = (p) => byPath.has(p) && hashes[p] === byPath.get(p).hash;
-  const threads = [];
-  for (const t of Array.isArray(draft?.threads) ? draft.threads : []) {
-    if (!t || typeof t !== 'object') continue;
-    if (t.path && t.start && !unchanged(t.path)) {
-      const line = Number.isInteger(t.end?.line) ? `line ${t.end.line}` : 'a line';
-      threads.push({
-        ...t,
-        start: null,
-        end: null,
-        quote: [],
-        outdated: byPath.has(t.path) ? `${line}, before the file changed` : t.path,
-      });
-    } else threads.push(t);
-  }
-  const have = new Set(threads.map((t) => t.id));
-  for (const t of agentThreads) if (!have.has(t.id)) threads.push(t);
-  const review = normalizeReview(
-    {
-      verdict: draft?.verdict,
-      summary: draft?.summary,
-      viewed: Array.isArray(draft?.viewed) ? draft.viewed.filter(unchanged) : [],
-      threads,
-    },
-    model,
-  );
-  // No stored verdict means the reviewer has not chosen one yet.
-  if (!['approve', 'changes', 'comment'].includes(draft?.verdict)) review.verdict = null;
-  return review;
-}
-
-/**
  * @param {object} options
  * @param {object} options.model the diff model from `collect`
  * @param {(path: string) => Promise<string[] | null>} options.readNewSide
- * @param {{ summary: string, threads: object[] }} options.agent
+ * @param {{ summary: string, threads: object[], replies?: object[] }} options.agent
  * @param {object} options.store session store
  * @param {string} options.uiDir directory with the page's files
  * @param {number} options.port preferred port; the next free one is used when it is taken
@@ -111,10 +73,11 @@ export async function startServer({ model, readNewSide, agent, store, uiDir, por
   const closed = new Promise((resolve) => (resolveClosed = resolve));
 
   // The page's state as last saved. A reload within this session must get it back as well.
-  let draft = reconcileDraft(await store.readJson('draft.json'), model, agent.threads);
+  const { review: restored, parked } = await reconcileDraft(await store.readJson('draft.json'), model, agent, readNewSide);
+  let draft = restored;
   const hashes = Object.fromEntries(model.files.map((f) => [f.path, f.hash]));
   const saveDraft = async (review) => {
-    await store.write('draft.json', { hashes, ...review, savedAt: new Date().toISOString() });
+    await store.write('draft.json', { hashes, branch: model.branch, parked, ...review, savedAt: new Date().toISOString() });
     draft = review;
   };
 
@@ -137,8 +100,10 @@ export async function startServer({ model, readNewSide, agent, store, uiDir, por
     try {
       await store.write('review.json', pending.result);
       await store.write('review.md', pending.markdown);
-      // On disk, keep only what the next round can reuse: which unchanged files were already viewed.
-      await store.write('draft.json', { hashes, verdict: null, summary: '', viewed: pending.review.viewed, threads: [] });
+      // On disk, keep only what the next round needs: the open threads, and which unchanged files were already viewed.
+      const { viewed } = pending.review;
+      const threads = openThreads(pending.review);
+      await store.write('draft.json', { hashes, branch: model.branch, parked, verdict: null, summary: '', viewed, threads });
     } catch (err) {
       phase = 'open';
       lastError = `The review could not be saved to ${store.dir}: ${err.message}`;

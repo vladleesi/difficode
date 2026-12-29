@@ -116,7 +116,7 @@ test('the review is printed on stdout once it is sent, and nothing else is', asy
   const { code, stdout } = await run.done;
   assert.equal(code, 0);
   assert.ok(stdout.startsWith('# Code review: changes requested\n'), stdout);
-  assert.match(stdout, /### 1\. `a\.txt` line 2\n\n```diff\n\+TWO\n```\n\n- \*\*Reviewer:\*\* Why capitals\?/);
+  assert.match(stdout, /### 1\. `a\.txt` line 2\n\nThread `t1`\n\n```diff\n\+TWO\n```\n\n- \*\*Reviewer:\*\* Why capitals\?/);
 });
 
 test('--format json prints the structured review', async () => {
@@ -149,6 +149,39 @@ test('--detach returns the link, wait prints the review, with the agent input sh
     assert.equal(code, 0);
     assert.match(stdout, /Why capitals\?/);
     assert.match(stdout, /1 agent note got no reply\./);
+  } finally {
+    await cli(repo, 'stop');
+  }
+});
+
+test('open threads come back in the next round with the answers of the agent', async () => {
+  const repo = await makeRepo('rounds');
+  const answers = path.join(tmp, 'answers.json');
+  const round = async (...args) => {
+    const started = await cli(repo, '--detach', '--port', '0', ...args);
+    assert.equal(started.code, 0, started.stderr);
+    return started;
+  };
+  try {
+    const first = await round();
+    assert.doesNotMatch(first.stderr, /last review/);
+    await reviewAt(first.stdout.trim());
+    assert.match((await cli(repo, 'wait')).stdout, /Thread `t1`[^]*## Next round[^]*--notes <file>/);
+
+    // The commented line moved down by one, and nobody answered.
+    await writeFile(path.join(repo, 'a.txt'), 'zero\none\nTWO\nthree\n');
+    assert.match((await round()).stderr, /1 open thread from the last review, not answered yet: t1\. Answer with --notes\./);
+
+    await writeFile(answers, JSON.stringify([{ thread: 't1', body: 'It is a title.' }, { thread: 'gone', body: 'Lost.' }]));
+    const second = await round('--notes', answers);
+    assert.match(second.stderr, /1 open thread from the last review, all answered\./);
+    assert.match(second.stderr, /note #2: no open thread gone, shown as a general note/);
+    const { draft } = await reviewAt(second.stdout.trim());
+    const [thread, lost] = draft.threads;
+    assert.deepEqual(thread.end, { side: 'new', line: 3 }, 'the thread follows its line');
+    assert.deepEqual(thread.comments.map((c) => [c.author, c.body, c.sent]), [['you', 'Why capitals?', true], ['agent', 'It is a title.', undefined]]);
+    assert.deepEqual([lost.path, lost.comments[0].body], [null, 'Lost.']);
+    assert.match((await cli(repo, 'wait')).stdout, /still open from an earlier review[^]*\*\*Reviewer:\*\* Why capitals\?\n- \*\*Agent \(new\):\*\* It is a title\./);
   } finally {
     await cli(repo, 'stop');
   }
