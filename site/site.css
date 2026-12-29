@@ -1,0 +1,268 @@
+/* Same ink, paper and highlighter as the review page. Licenses of the two typefaces: fonts/OFL-*.txt. */
+@font-face {
+  font-family: "Google Sans Flex";
+  src: url("fonts/google-sans-flex-latin-wght-normal.woff2") format("woff2");
+  font-weight: 1 1000;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --paper: #f1f3ee;
+  --sheet: #fcfdfb;
+  --text: #171a16;
+  --soft: #5a6257;
+  --faint: #8d9589;
+  --wash: #e4e8df;
+  --mark: #ffd633;
+  --on-mark: #1f1a00;
+  --focus: #171a16;
+  --tile: #171a16;
+  --add: #e3f5e5;
+  --add-num: #cfecd3;
+  --add-ink: #1a7a36;
+  --del: #fce8e6;
+  --del-num: #f8d4d0;
+  --del-ink: #b93227;
+  --sans: "Google Sans Flex", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --side: min(5vw, 3rem);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #141613;
+  --sheet: #1b1e1a;
+  --text: #e8ebe3;
+  --soft: #a2aa9d;
+  --faint: #6d7569;
+  --wash: #272b25;
+  --focus: #ffd633;
+  --tile: #2d322b;
+  --add: #16301d;
+  --add-num: #1b3d24;
+  --add-ink: #6fd08a;
+  --del: #381a18;
+  --del-num: #47201d;
+  --del-ink: #f0958c;
+}
+/* Without JavaScript there is no data-theme, so the system setting decides. Same values as above. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --paper: #141613;
+    --sheet: #1b1e1a;
+    --text: #e8ebe3;
+    --soft: #a2aa9d;
+    --faint: #6d7569;
+    --wash: #272b25;
+    --focus: #ffd633;
+    --tile: #2d322b;
+    --add: #16301d;
+    --add-num: #1b3d24;
+    --add-ink: #6fd08a;
+    --del: #381a18;
+    --del-num: #47201d;
+    --del-ink: #f0958c;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+/* One centered screen: the name, one sentence, the command. Links sit in a quiet corner. */
+body {
+  display: grid;
+  min-block-size: 100svh;
+  margin: 0;
+  background: var(--paper);
+  color: var(--text);
+  font: 400 clamp(1.0625rem, 1rem + 0.25vw, 1.2rem) / 1.5 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+h1,
+p {
+  margin: 0;
+}
+code {
+  font-family: var(--mono);
+  font-variant-ligatures: none;
+  font-size: 0.9em;
+}
+a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--mark);
+  text-decoration-thickness: 0.16em;
+  text-underline-offset: 0.2em;
+}
+a:hover {
+  text-decoration-thickness: 0.3em;
+}
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+
+.corner {
+  position: absolute;
+  inset-block-start: 1rem;
+  inset-inline-end: var(--side);
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  font-size: 1rem;
+}
+#theme {
+  display: grid;
+  place-items: center;
+  inline-size: 2.25rem;
+  block-size: 2.25rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: none;
+  color: var(--soft);
+  cursor: pointer;
+}
+#theme:hover {
+  background: var(--wash);
+  color: var(--text);
+}
+#theme svg {
+  inline-size: 1.1rem;
+  block-size: 1.1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#theme .sun,
+:root[data-theme="dark"] #theme .moon {
+  display: none;
+}
+:root[data-theme="dark"] #theme .sun {
+  display: block;
+}
+:root:not([data-theme]) #theme {
+  display: none; /* the switch needs JavaScript */
+}
+
+main {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  padding: 5rem var(--side) 4rem;
+  text-align: center;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 1.3rem;
+  font-weight: 590;
+  letter-spacing: -0.013em;
+  text-decoration: none;
+}
+.brand svg {
+  inline-size: 1.8rem;
+  block-size: 1.8rem;
+}
+.mark-tile {
+  fill: var(--tile);
+}
+.mark-old {
+  fill: #8b9386;
+}
+.mark-new {
+  fill: var(--mark);
+}
+h1 {
+  max-inline-size: 20ch;
+  margin-block-start: clamp(1.75rem, 5.5vh, 3.25rem);
+  font-size: clamp(1.4rem, 7.2vw, 5rem); /* two lines from 320px up */
+  font-weight: 430;
+  letter-spacing: -0.02em;
+  line-height: 1.04;
+  text-wrap: balance;
+}
+.lead {
+  max-inline-size: 35rem;
+  margin-block-start: clamp(1.1rem, 2.6vh, 1.6rem);
+  color: var(--soft);
+  font-size: 1.1em;
+  text-wrap: pretty;
+}
+.lead code,
+.note code {
+  padding: 0.1em 0.4em;
+  border-radius: 0.3rem;
+  background: var(--wash);
+  color: var(--text);
+}
+.command {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-inline-size: 100%;
+  margin-block-start: clamp(1.75rem, 5vh, 2.75rem);
+  padding: 0.55rem 0.55rem 0.55rem 1.2rem;
+  border-radius: 0.7rem;
+  background: var(--sheet);
+  text-align: start;
+}
+.command code {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font-size: clamp(0.9rem, 0.8rem + 0.35vw, 1.05rem);
+}
+.command button {
+  flex: none;
+  min-inline-size: 5.6rem; /* holds "Selected" without the box shifting */
+  min-block-size: 2.5rem;
+  padding: 0 1.1rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: var(--mark);
+  color: var(--on-mark);
+  font: 620 0.95rem var(--sans);
+  cursor: pointer;
+}
+.command button:hover {
+  background: #ffe066;
+}
+.note {
+  margin-block-start: 0.9rem;
+  color: var(--soft);
+  font-size: 0.9em;
+}
+
+@media (max-width: 34rem) {
+  .command {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 0.9rem 0.6rem 0.6rem;
+    text-align: center;
+  }
+  .command code {
+    font-size: clamp(0.62rem, 3.2vw, 0.9rem); /* one line down to 320px; wraps when text is enlarged */
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

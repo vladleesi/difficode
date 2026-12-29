@@ -1,0 +1,32 @@
+{
+  "name": "difficode",
+  "version": "0.1.0",
+  "description": "Local code review in the browser for changes made by a coding agent.",
+  "keywords": [
+    "code-review",
+    "diff",
+    "git",
+    "cli",
+    "coding-agent"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vladleesi/difficode.git"
+  },
+  "type": "module",
+  "bin": {
+    "difficode": "bin/difficode.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "ui"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20.12"
+  },
+  "private": true
+}

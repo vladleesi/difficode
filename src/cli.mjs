@@ -1,0 +1,319 @@
+// Command line entry: start a review session, wait for its result, or stop it.
+
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { openSync } from 'node:fs';
+import { mkdir, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { collect, findGitDir, GitError } from './git.mjs';
+import { threadsFromNotes } from './review.mjs';
+import { startServer } from './server.mjs';
+import { openStore } from './store.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ENTRY = path.join(HERE, '..', 'bin', 'difficode.mjs');
+const UI_DIR = path.join(HERE, '..', 'ui');
+
+export const EXIT = { ok: 0, nothing: 1, usage: 2, pending: 3, noSession: 4, interrupted: 130 };
+
+const HELP = `difficode — review a change in the browser and hand the review back to your agent
+
+Usage
+  difficode [<base> | <a>..<b>] [options]   Serve the review and print it once it is sent
+  difficode wait [--timeout <seconds>]      Print the review of a session started with --detach
+  difficode stop                            End the session running for this repository
+
+What is reviewed
+  (nothing)            Working tree against HEAD, untracked files included
+  <base>               Working tree against a commit or branch, e.g. main
+  <a>..<b>, <a>...<b>  One commit against another; three dots start at the merge base
+  --staged             Staged changes only
+
+Options
+  --summary <text|@file>  Agent's summary, shown above the diff
+  --notes <file>          Agent's inline notes as JSON: [{ "path", "line", "endLine"?, "side"?, "body" }]
+  --detach                Start in the background, print the link and return
+  --open                  Open the link in the default browser as well
+  --format <md|json>      Format of the printed review (default md)
+  --undo <seconds>        How long a submitted review can be taken back (default 10)
+  --context <lines>       Unchanged lines around each change (default 3)
+  --port <number>         Port on 127.0.0.1 (default 7433, a free one when it is taken)
+  --timeout <seconds>     wait: give up after this long (default 540, exit code 3)
+  -h, --help              Show this help
+  -v, --version           Show the version
+
+Exit codes
+  0 review printed    1 nothing to review    2 bad usage
+  3 wait timed out, review still pending     4 no session, or it ended without a review
+`;
+
+const OPTIONS = {
+  staged: { type: 'boolean' },
+  summary: { type: 'string' },
+  notes: { type: 'string' },
+  detach: { type: 'boolean' },
+  open: { type: 'boolean' },
+  format: { type: 'string', default: 'md' },
+  undo: { type: 'string', default: '10' },
+  context: { type: 'string', default: '3' },
+  port: { type: 'string', default: '7433' },
+  timeout: { type: 'string', default: '540' },
+  help: { type: 'boolean', short: 'h' },
+  version: { type: 'boolean', short: 'v' },
+  // Internal: marks the background process started by --detach.
+  child: { type: 'string' },
+};
+
+class UsageError extends Error {}
+
+function number(value, name, { min, max }) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < min || n > max) {
+    throw new UsageError(`--${name} must be a number from ${min} to ${max}, got "${value}".`);
+  }
+  return n;
+}
+
+const log = (line) => process.stderr.write(`difficode: ${line}\n`);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === 'EPERM';
+  }
+}
+
+/** Ends an earlier session for this repository, after confirming the pid still is that session. */
+async function stopSession(store) {
+  const session = await store.readJson('session.json');
+  if (!session || session.state !== 'open' || !alive(session.pid)) return false;
+  try {
+    const res = await fetch(`http://127.0.0.1:${session.port}/api/ping`, { signal: AbortSignal.timeout(1000) });
+    const ping = await res.json();
+    if (ping.app !== 'difficode' || ping.id !== session.id) return false;
+  } catch {
+    return false;
+  }
+  process.kill(session.pid, 'SIGTERM');
+  for (let i = 0; i < 40 && alive(session.pid); i++) await sleep(50);
+  await store.write('session.json', { ...session, state: 'stopped' });
+  return true;
+}
+
+function openInBrowser(url) {
+  const [cmd, args] =
+    process.platform === 'darwin'
+      ? ['open', [url]]
+      : process.platform === 'win32'
+        ? ['cmd', ['/c', 'start', '', url]]
+        : ['xdg-open', [url]];
+  const child = spawn(cmd, args, { stdio: 'ignore', detached: true });
+  child.on('error', (err) => log(`could not open the browser (${err.message}). Open the link yourself.`));
+  child.unref();
+}
+
+async function readAgentInput(values, model) {
+  let summary = values.summary ?? '';
+  if (summary.startsWith('@')) {
+    const file = summary.slice(1);
+    summary = await readFile(file, 'utf8').catch((err) => {
+      throw new UsageError(`--summary: cannot read ${file}: ${err.message}`);
+    });
+  }
+  let threads = [];
+  if (values.notes) {
+    let notes;
+    try {
+      notes = JSON.parse(await readFile(values.notes, 'utf8'));
+    } catch (err) {
+      throw new UsageError(`--notes: cannot read ${values.notes} as JSON: ${err.message}`);
+    }
+    try {
+      const parsed = threadsFromNotes(notes, model);
+      threads = parsed.threads;
+      for (const line of parsed.skipped) log(`note ${line}`);
+    } catch (err) {
+      throw new UsageError(`--notes: ${err.message}`);
+    }
+  }
+  return { summary: summary.trim().slice(0, 20_000), threads };
+}
+
+function describe(model) {
+  const count = model.files.length;
+  return (
+    `${count} ${count === 1 ? 'file' : 'files'} changed (+${model.additions} −${model.deletions}) in ` +
+    `${model.repo} on ${model.branch}, ${model.compare.from} → ${model.compare.to}`
+  );
+}
+
+async function review(argv, values, positionals) {
+  if (positionals.length > 1) throw new UsageError(`Expected one revision or range, got: ${positionals.join(' ')}`);
+  if (!['md', 'json'].includes(values.format)) throw new UsageError('--format must be md or json.');
+  const undoSeconds = number(values.undo, 'undo', { min: 0, max: 600 });
+  const port = number(values.port, 'port', { min: 0, max: 65535 });
+  const context = Math.round(number(values.context, 'context', { min: 0, max: 200 }));
+
+  const { gitDir, model, readNewSide } = await collect(process.cwd(), {
+    staged: values.staged,
+    target: positionals[0],
+    context,
+  });
+  if (model.files.length === 0) {
+    log(`nothing to review: no changes between ${model.compare.from} and ${model.compare.to}.`);
+    return EXIT.nothing;
+  }
+  const agent = await readAgentInput(values, model);
+  const store = openStore(gitDir);
+
+  if (values.detach) {
+    const nonce = randomBytes(6).toString('hex');
+    await mkdir(store.dir, { recursive: true });
+    const out = openSync(store.path('server.log'), 'a');
+    const args = argv.filter((a) => a !== '--detach');
+    const child = spawn(process.execPath, [ENTRY, ...args, `--child=${nonce}`], {
+      cwd: process.cwd(),
+      detached: true,
+      stdio: ['ignore', out, out],
+    });
+    child.unref();
+    for (let i = 0; i < 300; i++) {
+      await sleep(50);
+      const session = await store.readJson('session.json');
+      if (session?.nonce === nonce) {
+        log(describe(model));
+        process.stdout.write(`${session.url}\n`);
+        log('give this link to the reviewer, then run `difficode wait` for the review.');
+        return EXIT.ok;
+      }
+      if (child.exitCode !== null) break;
+    }
+    log(`the background session did not start. See ${store.path('server.log')}.`);
+    return EXIT.noSession;
+  }
+
+  await stopSession(store);
+  const server = await startServer({ model, readNewSide, agent, store, uiDir: UI_DIR, port, undoSeconds });
+  const session = {
+    id: server.id,
+    nonce: values.child ?? null,
+    pid: process.pid,
+    port: server.port,
+    url: server.url,
+    state: 'open',
+    startedAt: new Date().toISOString(),
+  };
+  await store.write('session.json', session);
+
+  let interrupted = false;
+  const onSignal = () => {
+    interrupted = true;
+    server.close();
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+
+  if (!values.child) {
+    log(describe(model));
+    log(`review at ${server.url}`);
+    log('waiting for the review. Ctrl+C cancels.');
+  }
+  if (values.open) openInBrowser(server.url);
+
+  const outcome = await Promise.race([server.sent, server.closed.then(() => null)]);
+  if (!outcome) {
+    await store.write('session.json', { ...session, state: 'stopped' });
+    if (!values.child) log(interrupted ? 'cancelled, no review was sent.' : 'session ended without a review.');
+    return interrupted ? EXIT.interrupted : EXIT.noSession;
+  }
+  await store.write('session.json', { ...session, state: 'sent', sentAt: new Date().toISOString() });
+  if (!values.child) {
+    process.stdout.write(values.format === 'json' ? `${JSON.stringify(outcome.result, null, 2)}\n` : outcome.markdown);
+  }
+  await server.closed;
+  return EXIT.ok;
+}
+
+async function printStored(store, format) {
+  const name = format === 'json' ? 'review.json' : 'review.md';
+  const body = await store.readText(name);
+  if (body === null) {
+    log(`the session reports a sent review, but ${store.path(name)} is missing.`);
+    return EXIT.noSession;
+  }
+  process.stdout.write(body.endsWith('\n') ? body : `${body}\n`);
+  return EXIT.ok;
+}
+
+async function wait(values) {
+  if (!['md', 'json'].includes(values.format)) throw new UsageError('--format must be md or json.');
+  const timeout = number(values.timeout, 'timeout', { min: 0, max: 86_400 });
+  const store = openStore(await findGitDir(process.cwd()));
+  const deadline = Date.now() + timeout * 1000;
+  let url = '';
+  for (;;) {
+    const session = await store.readJson('session.json');
+    if (!session) {
+      log('no review session in this repository. Start one with `difficode --detach`.');
+      return EXIT.noSession;
+    }
+    url = session.url;
+    if (session.state === 'sent') return printStored(store, values.format);
+    if (session.state === 'stopped' || !alive(session.pid)) {
+      log('the session ended without a review. Start a new one with `difficode --detach`.');
+      return EXIT.noSession;
+    }
+    if (Date.now() >= deadline) break;
+    await sleep(400);
+  }
+  log(`no review yet. The reviewer's link is ${url}`);
+  log('run `difficode wait` again to keep waiting.');
+  return EXIT.pending;
+}
+
+async function stop() {
+  const store = openStore(await findGitDir(process.cwd()));
+  const stopped = await stopSession(store);
+  log(stopped ? 'session stopped.' : 'no session is running for this repository.');
+  return stopped ? EXIT.ok : EXIT.noSession;
+}
+
+export async function main(argv) {
+  try {
+    let parsed;
+    try {
+      parsed = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true });
+    } catch (err) {
+      throw new UsageError(err.message);
+    }
+    const { values, positionals } = parsed;
+    if (values.help) {
+      process.stdout.write(HELP);
+      return EXIT.ok;
+    }
+    if (values.version) {
+      const pkg = JSON.parse(await readFile(path.join(HERE, '..', 'package.json'), 'utf8'));
+      process.stdout.write(`${pkg.version}\n`);
+      return EXIT.ok;
+    }
+    if (positionals[0] === 'wait' && positionals.length === 1) return await wait(values);
+    if (positionals[0] === 'stop' && positionals.length === 1) return await stop();
+    return await review(argv, values, positionals);
+  } catch (err) {
+    if (err instanceof UsageError) {
+      log(err.message);
+      log('run `difficode --help` for usage.');
+      return EXIT.usage;
+    }
+    if (err instanceof GitError) {
+      log(err.message);
+      return EXIT.usage;
+    }
+    throw err;
+  }
+}

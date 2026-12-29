@@ -1,0 +1,210 @@
+// Validates what the page sends and renders the submitted review for the agent.
+
+import { createHash } from 'node:crypto';
+
+const VERDICTS = { approve: 'approved', changes: 'changes requested', comment: 'comments only' };
+const MAX_BODY = 20_000;
+const MAX_THREADS = 2_000;
+const MAX_COMMENTS = 200;
+const MAX_QUOTE_ROWS = 40;
+const MAX_QUOTE_TEXT = 2_000;
+
+const text = (value, max) => (typeof value === 'string' ? value.slice(0, max) : '');
+const id = (value) => (typeof value === 'string' && /^[\w-]{1,64}$/.test(value) ? value : null);
+
+function anchor(value) {
+  if (!value || typeof value !== 'object') return null;
+  if (value.side !== 'old' && value.side !== 'new') return null;
+  if (!Number.isInteger(value.line) || value.line < 1) return null;
+  return { side: value.side, line: value.line };
+}
+
+function quoteRows(value) {
+  if (!Array.isArray(value)) return [];
+  const rows = [];
+  for (const row of value.slice(0, MAX_QUOTE_ROWS)) {
+    if (!row || !['ctx', 'add', 'del'].includes(row.t)) continue;
+    rows.push({ t: row.t, s: text(row.s, MAX_QUOTE_TEXT) });
+  }
+  return rows;
+}
+
+/**
+ * Keeps only well-formed data and paths that belong to this diff. Unknown fields are dropped.
+ * A thread whose file left the diff keeps its comments as a general thread instead of vanishing.
+ */
+export function normalizeReview(input, model) {
+  const paths = new Set(model.files.map((f) => f.path));
+  const source = input && typeof input === 'object' ? input : {};
+  const threads = [];
+  const seen = new Set();
+  for (const raw of Array.isArray(source.threads) ? source.threads.slice(0, MAX_THREADS) : []) {
+    if (!raw || typeof raw !== 'object') continue;
+    const threadId = id(raw.id);
+    if (!threadId || seen.has(threadId)) continue;
+    const comments = [];
+    for (const c of Array.isArray(raw.comments) ? raw.comments.slice(0, MAX_COMMENTS) : []) {
+      const body = text(c?.body, MAX_BODY).trim();
+      const commentId = id(c?.id);
+      if (!body || !commentId) continue;
+      comments.push({
+        id: commentId,
+        author: c.author === 'agent' ? 'agent' : 'you',
+        body,
+        at: Number.isFinite(c.at) ? c.at : 0,
+      });
+    }
+    if (comments.length === 0) continue;
+    seen.add(threadId);
+    const known = typeof raw.path === 'string' && paths.has(raw.path);
+    const start = known ? anchor(raw.start) : null;
+    const end = known ? anchor(raw.end) : null;
+    const thread = {
+      id: threadId,
+      path: known ? raw.path : null,
+      start: start && end ? start : null,
+      end: start && end ? end : null,
+      resolved: raw.resolved === true,
+      quote: start && end ? quoteRows(raw.quote) : [],
+      comments,
+    };
+    const outdated = text(raw.outdated, 300) || (!known && typeof raw.path === 'string' ? raw.path.slice(0, 300) : '');
+    if (outdated) thread.outdated = outdated;
+    threads.push(thread);
+  }
+  return {
+    verdict: Object.hasOwn(VERDICTS, source.verdict) ? source.verdict : 'comment',
+    summary: text(source.summary, MAX_BODY),
+    viewed: Array.isArray(source.viewed) ? [...new Set(source.viewed.filter((p) => paths.has(p)))] : [],
+    threads,
+  };
+}
+
+/** Turns the agent's `--notes` entries into threads the reviewer can answer. */
+export function threadsFromNotes(notes, model) {
+  if (!Array.isArray(notes)) throw new TypeError('Notes must be a JSON array of { path, line, body }.');
+  const paths = new Set(model.files.map((f) => f.path));
+  const threads = [];
+  const skipped = [];
+  notes.forEach((note, index) => {
+    const body = text(note?.body, MAX_BODY).trim();
+    if (!body) return skipped.push(`#${index + 1}: no body`);
+    // The id follows the note's content, so a reply saved in a draft never attaches to a different note.
+    const key = createHash('sha1').update(JSON.stringify([note.path, note.side, note.line, note.endLine, body]));
+    const threadId = `agent-${key.digest('hex').slice(0, 12)}`;
+    const thread = {
+      id: threadId,
+      path: null,
+      start: null,
+      end: null,
+      resolved: false,
+      quote: [],
+      comments: [{ id: `${threadId}-1`, author: 'agent', body, at: 0 }],
+    };
+    if (typeof note.path === 'string' && paths.has(note.path)) {
+      thread.path = note.path;
+      const side = note.side === 'old' ? 'old' : 'new';
+      const first = anchor({ side, line: note.line });
+      const last = anchor({ side, line: note.endLine ?? note.line });
+      if (first && last && last.line >= first.line) {
+        thread.start = first;
+        thread.end = last;
+      }
+    } else if (note.path !== undefined) {
+      thread.outdated = String(note.path).slice(0, 300);
+      skipped.push(`#${index + 1}: ${thread.outdated} is not in this diff, shown as a general note`);
+    }
+    threads.push(thread);
+  });
+  return { threads, skipped };
+}
+
+function where(thread) {
+  if (!thread.path) return thread.outdated ? `General (was on \`${thread.outdated}\`)` : 'General';
+  if (!thread.start) {
+    return `\`${thread.path}\`${thread.outdated ? ` (was on ${thread.outdated})` : ''}`;
+  }
+  const { start, end } = thread;
+  const side = start.side === 'old' && end.side === 'old' ? ' of the old file' : '';
+  const lines = start.line === end.line && start.side === end.side ? `line ${end.line}` : `lines ${start.line}–${end.line}`;
+  return `\`${thread.path}\` ${lines}${side}`;
+}
+
+const SIGN = { add: '+', del: '-', ctx: ' ' };
+
+function fence(rows) {
+  const body = rows.map((r) => SIGN[r.t] + r.s).join('\n');
+  // A fence longer than any backtick run inside the quoted code cannot be closed early.
+  const longest = Math.max(2, ...[...body.matchAll(/`+/g)].map((m) => m[0].length));
+  const ticks = '`'.repeat(longest + 1);
+  return `${ticks}diff\n${body}\n${ticks}`;
+}
+
+function threadBlock(thread, number) {
+  const out = [`### ${number}. ${where(thread)}`, ''];
+  if (thread.quote.length) out.push(fence(thread.quote), '');
+  for (const c of thread.comments) {
+    const who = c.author === 'agent' ? 'Agent' : 'Reviewer';
+    out.push(`- **${who}:** ${c.body.replace(/\n/g, '\n  ')}`);
+  }
+  out.push('');
+  return out;
+}
+
+/** The structured result: what `--format json` prints and what is saved as review.json. */
+export function buildResult(review, model) {
+  const viewed = new Set(review.viewed);
+  const answered = review.threads.filter((t) => t.comments.some((c) => c.author === 'you'));
+  return {
+    verdict: review.verdict,
+    verdictLabel: VERDICTS[review.verdict],
+    summary: review.summary.trim(),
+    repo: model.repo,
+    branch: model.branch,
+    compare: model.compare,
+    files: {
+      total: model.files.length,
+      additions: model.additions,
+      deletions: model.deletions,
+      notViewed: model.files.filter((f) => !viewed.has(f.path)).map((f) => f.path),
+    },
+    threads: answered,
+    unansweredAgentNotes: review.threads.length - answered.length,
+  };
+}
+
+/** The review as Markdown, written for the agent that will act on it. */
+export function formatMarkdown(result) {
+  const { files } = result;
+  const out = [`# Code review: ${result.verdictLabel}`, ''];
+  out.push(
+    `${result.repo} · ${result.branch} · ${result.compare.from} → ${result.compare.to} · ` +
+      `${files.total} ${files.total === 1 ? 'file' : 'files'} (+${files.additions} −${files.deletions})`,
+  );
+  if (files.notViewed.length === 0) out.push('The reviewer viewed every file.');
+  else {
+    out.push(
+      `The reviewer viewed ${files.total - files.notViewed.length} of ${files.total} files. Not viewed: ` +
+        files.notViewed.map((p) => `\`${p}\``).join(', '),
+    );
+  }
+  out.push('');
+  if (result.summary) out.push('## Summary', '', result.summary, '');
+
+  const open = result.threads.filter((t) => !t.resolved);
+  const resolved = result.threads.filter((t) => t.resolved);
+  if (open.length) {
+    out.push(`## Open threads (${open.length})`, '');
+    open.forEach((t, i) => out.push(...threadBlock(t, i + 1)));
+  }
+  if (resolved.length) {
+    out.push(`## Resolved threads (${resolved.length})`, '', 'The reviewer marked these as settled. No action needed.', '');
+    resolved.forEach((t, i) => out.push(...threadBlock(t, i + 1)));
+  }
+  if (!open.length && !resolved.length && !result.summary) out.push('No comments.', '');
+  if (result.unansweredAgentNotes > 0) {
+    const count = result.unansweredAgentNotes;
+    out.push(`${count} agent ${count === 1 ? 'note' : 'notes'} got no reply.`, '');
+  }
+  return out.join('\n').replace(/\n+$/, '\n');
+}

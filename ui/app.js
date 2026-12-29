@@ -1,0 +1,1593 @@
+// The review page. Plain DOM, no framework: state lives in `S`, each file renders its own table,
+// and every change that should survive a reload goes to the server as a draft.
+(function () {
+  'use strict';
+
+  const HL = window.DifficodeHighlight;
+  const $ = (id) => document.getElementById(id);
+  const main = $('files');
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const ICONS = {
+    chevron: 'M6 3.5 10.5 8 6 12.5',
+    comment: 'M2.5 3h11v8H7.5l-3 2.5V11h-2z',
+    check: 'M3 8.5 6.5 12 13 4.5',
+  };
+  const STEP = 20; // lines revealed per click on a long gap
+  const SMALL_GAP = 40; // gaps up to this size open in one click
+  const HEAVY_ROWS = 1500; // larger diffs start collapsed
+  const VERDICT_LABEL = { approve: 'Approve', changes: 'Request changes', comment: 'Comment' };
+
+  /** Creates an element. `class`, `dataset` and `on*` are special; true/false toggle an attribute. */
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs || {})) {
+      if (value == null || value === false) continue;
+      if (key === 'class') el.className = value;
+      else if (key === 'dataset') Object.assign(el.dataset, value);
+      else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
+      else if (key === 'value' || key === 'checked' || key === 'disabled' || key === 'hidden') el[key] = value;
+      else el.setAttribute(key, value === true ? '' : value);
+    }
+    for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid);
+    return el;
+  }
+  function icon(name) {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', 'i');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', ICONS[name]);
+    svg.append(path);
+    return svg;
+  }
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
+  const uid = (prefix) => `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+
+  function pref(key, fallback) {
+    try {
+      return localStorage.getItem(`difficode-${key}`) || fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+  function setPref(key, value) {
+    try {
+      localStorage.setItem(`difficode-${key}`, value);
+    } catch (_) {
+      /* the choice then lasts for this page only */
+    }
+  }
+
+  // --- Server ---------------------------------------------------------------------------------
+
+  async function call(method, url, body) {
+    let res;
+    try {
+      res = await fetch(url, {
+        method,
+        credentials: 'same-origin',
+        headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch (_) {
+      const err = new Error('difficode is not answering.');
+      err.offline = true;
+      throw err;
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(data.error || `Request failed with status ${res.status}.`);
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+  const api = window.DifficodeDemo || {
+    load: () => call('GET', '/api/review'),
+    file: (path) => call('GET', `/api/file?path=${encodeURIComponent(path)}`),
+    saveDraft: (draft) => call('PUT', '/api/draft', draft),
+    submit: (review) => call('POST', '/api/submit', review),
+    undo: () => call('POST', '/api/undo', {}),
+    send: () => call('POST', '/api/send', {}),
+    state: () => call('GET', '/api/state'),
+  };
+
+  // --- State ----------------------------------------------------------------------------------
+
+  const S = {
+    model: null,
+    files: [],
+    byPath: new Map(),
+    view: pref('view', 'unified'),
+    viewed: new Set(),
+    collapsed: new Set(),
+    closedDirs: new Set(),
+    threads: [],
+    composer: null, // { path, start, end, text } for a new thread
+    summary: '',
+    verdict: null,
+    current: null,
+    tab: 'files',
+    filter: '',
+    lastAnchor: null,
+    focus: null, // selector to focus after the next render
+    phase: 'review',
+    markdown: '',
+    saveFailed: false,
+  };
+
+  const mine = (t) => t.comments.some((c) => c.author === 'you');
+  const fileThreads = (f) => S.threads.filter((t) => t.path === f.path);
+
+  function payload() {
+    return {
+      verdict: S.verdict,
+      summary: S.summary,
+      viewed: [...S.viewed],
+      threads: S.threads.map((t) => ({
+        id: t.id,
+        path: t.path,
+        start: t.start,
+        end: t.end,
+        resolved: t.resolved,
+        outdated: t.outdated,
+        quote: quoteFor(t),
+        comments: t.comments,
+      })),
+    };
+  }
+
+  let saveTimer = 0;
+  function save() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(async () => {
+      if (S.phase !== 'review') return;
+      try {
+        await api.saveDraft(payload());
+        if (S.saveFailed) {
+          S.saveFailed = false;
+          banner('');
+        }
+      } catch (err) {
+        S.saveFailed = true;
+        banner(
+          err.offline
+            ? 'Changes are not being saved: difficode stopped answering. Keep this tab open and check the terminal.'
+            : `Changes are not being saved: ${err.message}`,
+        );
+      }
+    }, 400);
+  }
+
+  // --- Diff model -----------------------------------------------------------------------------
+
+  // A file is a list of blocks: visible rows, and gaps of unchanged lines that can be revealed.
+  function buildBlocks(f) {
+    const blocks = [];
+    const expandable = !f.binary && f.status !== 'added' && f.status !== 'deleted' && f.hunks.length > 0;
+    let nextNew = 1;
+    let nextOld = 1;
+    for (const hunk of f.hunks) {
+      if (expandable && hunk.newStart > nextNew) {
+        blocks.push({ type: 'gap', from: nextNew, to: hunk.newStart - 1, delta: nextOld - nextNew });
+      }
+      blocks.push({ type: 'rows', rows: hunk.rows.slice(), section: hunk.section });
+      nextNew = hunk.newStart + hunk.newLines;
+      nextOld = hunk.oldStart + hunk.oldLines;
+    }
+    // The file's length is unknown until its text is fetched, so the last gap starts open-ended.
+    if (expandable) blocks.push({ type: 'gap', from: nextNew, to: Infinity, delta: nextOld - nextNew });
+    return blocks;
+  }
+
+  function tidyBlocks(blocks) {
+    const out = [];
+    for (const block of blocks) {
+      if (block.type === 'gap' && block.from > block.to) continue;
+      const last = out[out.length - 1];
+      if (block.type === 'rows' && last && last.type === 'rows') last.rows.push(...block.rows);
+      else out.push(block);
+    }
+    return out;
+  }
+
+  const rowKey = (row) => (row.t === 'del' ? `o${row.o}` : `n${row.n}`);
+  const anchorKey = (a) => `${a.side === 'old' ? 'o' : 'n'}${a.line}`;
+  const anchorOf = (row) => (row.t === 'del' ? { side: 'old', line: row.o } : { side: 'new', line: row.n });
+
+  /** Rebuilds the flat row list and where each of the file's threads sits in it. */
+  function indexFile(f) {
+    f.flat = [];
+    for (const block of f.blocks) if (block.type === 'rows') f.flat.push(...block.rows);
+    f.keys = new Map();
+    f.flat.forEach((row, i) => f.keys.set(rowKey(row), i));
+    f.flat.forEach((row, i) => {
+      if (row.t === 'ctx' && !f.keys.has(`o${row.o}`)) f.keys.set(`o${row.o}`, i);
+    });
+    f.threadsAt = new Map();
+    f.loose = [];
+    for (const t of fileThreads(f)) {
+      const loc = locate(f, t);
+      t._loc = loc;
+      if (!loc) f.loose.push(t);
+      else if (f.threadsAt.has(loc[1])) f.threadsAt.get(loc[1]).push(t);
+      else f.threadsAt.set(loc[1], [t]);
+    }
+  }
+
+  function locate(f, anchored) {
+    if (!anchored.start || !anchored.end) return null;
+    const a = f.keys.get(anchorKey(anchored.start));
+    const b = f.keys.get(anchorKey(anchored.end));
+    if (a === undefined || b === undefined) return null;
+    return [Math.min(a, b), Math.max(a, b)];
+  }
+
+  function quoteFor(t) {
+    const f = t.path ? S.byPath.get(t.path) : null;
+    if (!f || !f.flat) return t.quote || [];
+    const loc = locate(f, t);
+    if (!loc) return t.quote || [];
+    // For a long range, the lines next to the comment say the most.
+    const from = Math.max(loc[0], loc[1] - 39);
+    return f.flat.slice(from, loc[1] + 1).map((row) => ({ t: row.t, s: row.s }));
+  }
+
+  function lineLabel(t, capital) {
+    if (!t.start) return capital ? 'Whole file' : 'whole file';
+    const same = t.start.line === t.end.line && t.start.side === t.end.side;
+    const text = same ? `line ${t.end.line}` : `lines ${t.start.line}–${t.end.line}`;
+    return capital ? text[0].toUpperCase() + text.slice(1) : text;
+  }
+
+  // Marks the part of a changed line that differs from the line it replaced.
+  function pairEmphasis(rows) {
+    const map = new Map();
+    let i = 0;
+    while (i < rows.length) {
+      if (rows[i].t !== 'del') {
+        i++;
+        continue;
+      }
+      let d = i;
+      while (d < rows.length && rows[d].t === 'del') d++;
+      let a = d;
+      while (a < rows.length && rows[a].t === 'add') a++;
+      if (d - i === a - d) {
+        for (let k = 0; k < d - i; k++) emphasize(map, rows[i + k], rows[d + k]);
+      }
+      i = a;
+    }
+    return map;
+  }
+  function emphasize(map, oldRow, newRow) {
+    const s = oldRow.s;
+    const t = newRow.s;
+    const max = Math.min(s.length, t.length);
+    let p = 0;
+    while (p < max && s[p] === t[p]) p++;
+    let q = 0;
+    while (q < max - p && s[s.length - 1 - q] === t[t.length - 1 - q]) q++;
+    if (p === s.length && p === t.length) return;
+    // Grow the changed part to whole words: "St[ring]" against "St[atus]" reads worse than the full names.
+    const word = (ch) => ch !== undefined && /[\w$]/.test(ch);
+    while (p > 0 && word(s[p - 1]) && (word(s[p]) || word(t[p]))) p--;
+    while (q > 0 && word(s[s.length - q]) && (word(s[s.length - q - 1]) || word(t[t.length - q - 1]))) q--;
+    const indent = Math.min(p, s.length - s.trimStart().length);
+    const longest = Math.max(s.trim().length, t.trim().length);
+    // Lines that share little are simply different; marking most of both would add noise.
+    if (p + q - indent < 0.35 * longest) return;
+    map.set(oldRow, [p, s.length - q]);
+    map.set(newRow, [p, t.length - q]);
+  }
+
+  // --- Text -----------------------------------------------------------------------------------
+
+  /** Comment text: line breaks kept, `inline code` and ``` fences shown as code. Nothing is parsed as HTML. */
+  function richText(text) {
+    const box = h('div', { class: 'text' });
+    text.split(/```[^\n]*\n?/).forEach((part, i) => {
+      if (i % 2 === 1) {
+        box.append(h('pre', {}, h('code', {}, part.replace(/\n$/, ''))));
+        return;
+      }
+      part.split('`').forEach((piece, j, all) => {
+        if (j % 2 === 1 && j < all.length - 1) box.append(h('code', {}, piece));
+        else box.append(j % 2 === 1 ? '`' + piece : piece);
+      });
+    });
+    return box;
+  }
+
+  function timeLabel(at) {
+    if (!at) return '';
+    const minutes = Math.floor((Date.now() - at) / 60000);
+    if (minutes < 1) return 'just now';
+    if (minutes < 60) return `${minutes} min ago`;
+    const date = new Date(at);
+    const sameDay = new Date().toDateString() === date.toDateString();
+    return sameDay
+      ? date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  }
+
+  function autosize(area) {
+    area.style.height = 'auto';
+    area.style.height = `${area.scrollHeight}px`;
+  }
+  function textArea(attrs, onInput, onSubmit, onCancel) {
+    const area = h('textarea', {
+      rows: 1,
+      ...attrs,
+      oninput: () => {
+        autosize(area);
+        onInput(area.value);
+      },
+      onkeydown: (e) => {
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          onSubmit();
+        } else if (e.key === 'Escape' && onCancel) {
+          e.preventDefault();
+          e.stopPropagation();
+          onCancel();
+        }
+      },
+    });
+    queueMicrotask(() => requestAnimationFrame(() => area.isConnected && autosize(area)));
+    return area;
+  }
+
+  // --- Threads --------------------------------------------------------------------------------
+
+  function rerender(pathOrNull) {
+    const f = pathOrNull ? S.byPath.get(pathOrNull) : null;
+    if (f) renderFile(f);
+    else renderNotes();
+    renderSide();
+    updateTop();
+    if (S.focus) {
+      const el = document.querySelector(S.focus);
+      S.focus = null;
+      if (el) el.focus({ preventScroll: true });
+    }
+  }
+
+  function commentEl(t, c) {
+    const editing = t._edit && t._edit.id === c.id;
+    const el = h('li', { class: 'comment' });
+    const tools = h('span', { class: 'tools' });
+    if (c.author === 'you' && !editing) {
+      tools.append(
+        h('button', {
+          class: 'btn quiet',
+          type: 'button',
+          onclick: () => {
+            t._edit = { id: c.id, text: c.body };
+            S.focus = `[data-thread="${t.id}"] .edit`;
+            rerender(t.path);
+          },
+        }, 'Edit'),
+        h('button', {
+          class: 'btn quiet',
+          type: 'button',
+          onclick: (e) => {
+            // Two clicks: the first one arms the button, so a slip does not lose a comment.
+            if (e.currentTarget.dataset.armed) return removeComment(t, c);
+            e.currentTarget.dataset.armed = '1';
+            e.currentTarget.textContent = 'Delete for good?';
+          },
+          onblur: (e) => {
+            delete e.currentTarget.dataset.armed;
+            e.currentTarget.textContent = 'Delete';
+          },
+        }, 'Delete'),
+      );
+    }
+    el.append(
+      h('header', {},
+        h('span', { class: `who ${c.author}` }, c.author === 'agent' ? 'Agent' : 'You'),
+        c.at ? h('time', { datetime: new Date(c.at).toISOString() }, timeLabel(c.at)) : null,
+        tools,
+      ),
+    );
+    if (!editing) {
+      el.append(richText(c.body));
+      return el;
+    }
+    const saveEdit = () => {
+      const body = t._edit.text.trim();
+      if (!body) return;
+      c.body = body;
+      t._edit = null;
+      rerender(t.path);
+      save();
+    };
+    const cancelEdit = () => {
+      t._edit = null;
+      rerender(t.path);
+    };
+    el.append(
+      textArea({ class: 'edit', value: t._edit.text, 'aria-label': 'Edit comment' }, (v) => (t._edit.text = v), saveEdit, cancelEdit),
+      h('div', { class: 'row-actions' },
+        h('button', { class: 'btn ink', type: 'button', onclick: saveEdit }, 'Save'),
+        h('button', { class: 'btn quiet', type: 'button', onclick: cancelEdit }, 'Cancel'),
+      ),
+    );
+    return el;
+  }
+
+  function removeComment(t, c) {
+    t.comments = t.comments.filter((x) => x !== c);
+    if (t.comments.length === 0) S.threads = S.threads.filter((x) => x !== t);
+    rerender(t.path);
+    save();
+  }
+
+  function threadEl(t) {
+    const el = h('article', { class: `thread${t.resolved ? ' resolved' : ''}`, dataset: { thread: t.id }, tabindex: '-1' });
+    const note = t.outdated
+      ? `Was on ${t.outdated}`
+      : t.path && t.start && !t._loc
+        ? `On ${lineLabel(t)}, outside the lines shown`
+        : '';
+    if (note) el.append(h('p', { class: 'anchor-note' }, note));
+
+    const setResolved = (value) => {
+      t.resolved = value;
+      t._open = false;
+      S.focus = `[data-thread="${t.id}"] .resolve`;
+      rerender(t.path);
+      save();
+    };
+    if (t.resolved) {
+      el.append(
+        h('div', { class: 'resolved-line' },
+          icon('check'),
+          h('span', {}, 'Resolved'),
+          h('span', { class: 'snippet' }, t.comments[0].body.split('\n')[0]),
+          h('button', {
+            class: 'btn quiet',
+            type: 'button',
+            'aria-expanded': String(!!t._open),
+            onclick: () => {
+              t._open = !t._open;
+              rerender(t.path);
+            },
+          }, t._open ? 'Hide' : 'Show'),
+          h('button', { class: 'btn quiet resolve', type: 'button', onclick: () => setResolved(false) }, 'Reopen'),
+        ),
+      );
+      if (!t._open) return el;
+    }
+    el.append(h('ol', { class: 'comments' }, t.comments.map((c) => commentEl(t, c))));
+    if (t.resolved) return el;
+
+    const reply = () => {
+      const body = (t._reply || '').trim();
+      if (!body) return;
+      t.comments.push({ id: uid('c'), author: 'you', body, at: Date.now() });
+      t._reply = '';
+      S.focus = `[data-thread="${t.id}"] .reply`;
+      rerender(t.path);
+      save();
+    };
+    const send = h('button', { class: 'btn ink', type: 'button', disabled: !(t._reply || '').trim(), onclick: reply }, 'Reply');
+    el.append(
+      h('div', { class: 'thread-foot' },
+        textArea(
+          { class: 'reply', placeholder: 'Reply', 'aria-label': 'Reply', value: t._reply || '' },
+          (v) => {
+            t._reply = v;
+            send.disabled = !v.trim();
+          },
+          reply,
+        ),
+        send,
+        h('button', { class: 'btn quiet resolve', type: 'button', onclick: () => setResolved(true) }, 'Resolve'),
+      ),
+    );
+    return el;
+  }
+
+  function composerEl() {
+    const c = S.composer;
+    const add = () => {
+      const body = c.text.trim();
+      if (!body) return;
+      const t = { id: uid('t'), path: c.path, start: c.start, end: c.end, resolved: false, comments: [] };
+      t.comments.push({ id: uid('c'), author: 'you', body, at: Date.now() });
+      S.threads.push(t);
+      S.composer = null;
+      S.focus = `[data-thread="${t.id}"] .reply`;
+      rerender(c.path);
+      save();
+    };
+    const cancel = () => {
+      S.composer = null;
+      rerender(c.path);
+    };
+    const button = h('button', { class: 'btn ink', type: 'button', disabled: !c.text.trim(), onclick: add }, 'Add comment');
+    return h('div', { class: 'composer' },
+      h('p', { class: 'range' }, lineLabel(c, true)),
+      textArea(
+        { placeholder: 'Leave a comment', 'aria-label': `Comment on ${lineLabel(c)}`, value: c.text },
+        (v) => {
+          c.text = v;
+          button.disabled = !v.trim();
+        },
+        add,
+        cancel,
+      ),
+      h('div', { class: 'row-actions' },
+        button,
+        h('button', { class: 'btn quiet', type: 'button', onclick: cancel }, 'Cancel'),
+        h('span', { class: 'hint' }, h('kbd', {}, MOD), ' ', h('kbd', {}, 'Enter'), ' adds it'),
+      ),
+    );
+  }
+
+  function openComposer(f, start, end) {
+    const text = S.composer ? S.composer.text : '';
+    const previous = S.composer && S.composer.path !== f.path ? S.composer.path : null;
+    S.composer = { path: f.path, start, end, text };
+    S.focus = '.composer textarea';
+    if (previous) renderFile(S.byPath.get(previous));
+    rerender(f.path);
+  }
+
+  // --- Diff rendering -------------------------------------------------------------------------
+
+  function fillCode(td, row, lang, st, emph) {
+    let pos = 0;
+    for (const [text, cls] of HL.tokenize(row.s, lang, st)) {
+      const start = pos;
+      pos += text.length;
+      const put = (piece, strong) => {
+        if (!piece) return;
+        const name = [cls, strong ? 'x' : ''].filter(Boolean).join(' ');
+        td.append(name ? h('span', { class: name }, piece) : piece);
+      };
+      if (!emph || pos <= emph[0] || start >= emph[1]) {
+        put(text, false);
+        continue;
+      }
+      const a = Math.max(emph[0] - start, 0);
+      const b = Math.min(emph[1] - start, text.length);
+      put(text.slice(0, a), false);
+      put(text.slice(a, b), true);
+      put(text.slice(b), false);
+    }
+    if (row.noEol) td.append(h('span', { class: 'noeol' }, 'no newline at end of file'));
+  }
+
+  function lineButton(idx, line) {
+    return h('button', { class: 'ln', type: 'button', dataset: { i: idx }, 'aria-label': `Comment on line ${line}` }, String(line));
+  }
+  const SIGN = { add: '+', del: '−', ctx: '' };
+
+  function stateFor(row, st) {
+    if (row.t === 'del') return st.o;
+    return st.n;
+  }
+  function afterRow(row, st) {
+    // An unchanged line reads the same on both sides, so the old side follows the new one.
+    if (row.t === 'ctx') st.o = { ...st.n };
+  }
+
+  function unifiedRow(f, row, idx, st, emph) {
+    const kind = row.t === 'ctx' ? '' : ` ${row.t}`;
+    const numOld = h('td', { class: `num bar${kind}` });
+    const numNew = h('td', { class: `num${kind}` });
+    if (row.t === 'del') numOld.append(lineButton(idx, row.o));
+    else {
+      if (row.t === 'ctx') numOld.append(h('span', {}, String(row.o)));
+      numNew.append(lineButton(idx, row.n));
+    }
+    const code = h('td', { class: `code${kind}`, 'data-s': SIGN[row.t] });
+    fillCode(code, row, f.lang, stateFor(row, st), emph);
+    afterRow(row, st);
+    const tr = h('tr', { class: 'row', dataset: { i: idx } }, numOld, numNew, code);
+    f.cells[idx] = { tr, bar: numOld, tds: [numOld, numNew, code] };
+    return tr;
+  }
+
+  function splitRow(f, left, li, right, ri, st, emph) {
+    const tr = h('tr', { class: 'row' });
+    const side = (row, idx, isLeft) => {
+      if (!row) return [h('td', { class: `num blank${isLeft ? ' bar' : ''}` }), h('td', { class: `code blank${isLeft ? ' left' : ''}` })];
+      const kind = row.t === 'ctx' ? '' : ` ${row.t}`;
+      const num = h('td', { class: `num${isLeft ? ' bar' : ''}${kind}` });
+      if (row.t === 'ctx' && isLeft) num.append(h('span', {}, String(row.o)));
+      else num.append(lineButton(idx, isLeft ? row.o : row.n));
+      const code = h('td', { class: `code${isLeft ? ' left' : ''}${kind}`, 'data-s': SIGN[row.t] });
+      fillCode(code, row, f.lang, isLeft ? st.o : st.n, emph.get(row));
+      return [num, code];
+    };
+    if (left && left === right) {
+      // Unchanged line: both sides start from the new side's state and end on it.
+      const before = { ...st.n };
+      const r = side(right, ri, false);
+      st.o = before;
+      const l = side(left, li, true);
+      st.o = { ...st.n };
+      tr.append(...l, ...r);
+      tr.dataset.l = tr.dataset.r = li;
+      f.cells[li] = { tr, bar: l[0], tds: [...l, ...r] };
+      return tr;
+    }
+    const l = side(left, li, true);
+    const r = side(right, ri, false);
+    tr.append(...l, ...r);
+    if (left) {
+      tr.dataset.l = li;
+      f.cells[li] = { tr, bar: l[0], tds: l };
+    }
+    if (right) {
+      tr.dataset.r = ri;
+      f.cells[ri] = { tr, bar: r[0], tds: r };
+    }
+    return tr;
+  }
+
+  function gapRow(f, blockIndex, span) {
+    const gap = f.blocks[blockIndex];
+    const next = f.blocks[blockIndex + 1];
+    const hasBefore = blockIndex > 0;
+    const box = h('div', { class: 'gap-in' });
+    const button = (label, mode) =>
+      h('button', { type: 'button', onclick: () => expandGap(f, gap, mode) }, label);
+    if (gap.to === Infinity) box.append(button('Show the lines below', 'probe'));
+    else {
+      const size = gap.to - gap.from + 1;
+      if (size <= SMALL_GAP) box.append(button(`Show ${plural(size, 'unchanged line')}`, 'all'));
+      else {
+        box.append(h('span', { class: 'hidden-count' }, `${size} unchanged lines`));
+        if (hasBefore) box.append(button(`Show first ${STEP}`, 'first'));
+        if (next) box.append(button(`Show last ${STEP}`, 'last'));
+        box.append(button('Show all', 'all'));
+      }
+    }
+    if (next && next.section) box.append(h('span', { class: 'section' }, next.section));
+    return h('tr', { class: 'gap' }, h('td', { colspan: span }, box));
+  }
+
+  async function expandGap(f, gap, mode) {
+    try {
+      if (!f.lines) f.lines = (await api.file(f.path)).lines;
+    } catch (err) {
+      banner(`Could not load ${f.path}: ${err.message}`);
+      return;
+    }
+    const at = f.blocks.indexOf(gap);
+    if (at < 0) return;
+    if (gap.to === Infinity) gap.to = f.lines.length;
+    const size = gap.to - gap.from + 1;
+    if (mode === 'probe') mode = size <= SMALL_GAP ? 'all' : null;
+    if (mode && size > 0) {
+      const from = mode === 'last' ? Math.max(gap.from, gap.to - STEP + 1) : gap.from;
+      const to = mode === 'first' ? Math.min(gap.to, gap.from + STEP - 1) : gap.to;
+      const rows = [];
+      for (let n = from; n <= to; n++) rows.push({ t: 'ctx', o: n + gap.delta, n, s: f.lines[n - 1] ?? '' });
+      const next = f.blocks[at + 1];
+      f.blocks.splice(
+        at,
+        1,
+        { ...gap, to: from - 1 },
+        { type: 'rows', rows, section: mode === 'last' && next ? next.section : '' },
+        { ...gap, from: to + 1 },
+      );
+    }
+    f.blocks = tidyBlocks(f.blocks);
+    renderFile(f);
+  }
+
+  function renderTable(f) {
+    indexFile(f);
+    const split = S.view === 'split';
+    const span = split ? 4 : 3;
+    const col = (cls) => h('col', { class: cls });
+    const table = h('table', { class: `diff ${split ? 'split' : 'unified'}` },
+      h('colgroup', {}, split ? [col('num'), col(''), col('num'), col('')] : [col('num'), col('num'), col('')]),
+    );
+    const tbody = h('tbody');
+    table.append(tbody);
+    f.cells = new Array(f.flat.length);
+    const composerAt = S.composer && S.composer.path === f.path ? locate(f, S.composer) : null;
+
+    const inline = (indexes) => {
+      const items = [];
+      for (const i of indexes) {
+        if (i < 0) continue;
+        for (const t of f.threadsAt.get(i) || []) items.push(threadEl(t));
+        if (composerAt && composerAt[1] === i) items.push(composerEl());
+      }
+      if (items.length) tbody.append(h('tr', { class: 'trow' }, h('td', { colspan: span }, items)));
+    };
+
+    let st = { o: { fresh: true }, n: { fresh: true } };
+    let idx = 0;
+    f.blocks.forEach((block, bi) => {
+      if (block.type === 'gap') {
+        tbody.append(gapRow(f, bi, span));
+        st = { o: { fresh: true }, n: { fresh: true } };
+        return;
+      }
+      const emph = pairEmphasis(block.rows);
+      const rows = block.rows;
+      if (!split) {
+        for (const row of rows) {
+          tbody.append(unifiedRow(f, row, idx, st, emph.get(row)));
+          inline([idx]);
+          idx++;
+        }
+        return;
+      }
+      let i = 0;
+      while (i < rows.length) {
+        if (rows[i].t === 'ctx') {
+          tbody.append(splitRow(f, rows[i], idx, rows[i], idx, st, emph));
+          inline([idx]);
+          idx++;
+          i++;
+          continue;
+        }
+        let d = i;
+        while (d < rows.length && rows[d].t === 'del') d++;
+        let a = d;
+        while (a < rows.length && rows[a].t === 'add') a++;
+        const dels = d - i;
+        const adds = a - d;
+        for (let k = 0; k < Math.max(dels, adds); k++) {
+          const li = k < dels ? idx + k : -1;
+          const ri = k < adds ? idx + dels + k : -1;
+          tbody.append(splitRow(f, li < 0 ? null : rows[i + k], li, ri < 0 ? null : rows[d + k], ri, st, emph));
+          inline([li, ri]);
+        }
+        idx += dels + adds;
+        i = a;
+      }
+    });
+
+    for (const t of fileThreads(f)) {
+      if (!t._loc || t.resolved) continue;
+      for (let i = t._loc[0]; i <= t._loc[1]; i++) f.cells[i].bar.classList.add('marked');
+    }
+    if (composerAt) paintSelection(f, composerAt[0], composerAt[1]);
+    return table;
+  }
+
+  function paintSelection(f, a, b) {
+    for (const td of f.tableBox.querySelectorAll('td.sel')) td.classList.remove('sel');
+    for (let i = Math.min(a, b); i <= Math.max(a, b); i++) {
+      for (const td of f.cells[i].tds) td.classList.add('sel');
+    }
+  }
+
+  function fileMessage(f) {
+    if (f.binary) return 'Binary file. Its content is not shown.';
+    if (f.tooLarge) return 'This new file is larger than 1 MB and is not shown.';
+    if (f.hunks.length > 0) return '';
+    if (f.status === 'renamed') return f.mode ? `Renamed, and the file mode changed: ${f.mode}.` : 'Renamed without changes.';
+    if (f.mode) return `Only the file mode changed: ${f.mode}.`;
+    return f.status === 'deleted' ? 'An empty file was deleted.' : 'Empty file.';
+  }
+
+  function renderFile(f) {
+    f.dirty = true;
+    if (S.collapsed.has(f.path) || !f.near) return;
+    f.dirty = false;
+    f.rendered = true;
+    const message = fileMessage(f);
+    f.tableBox.replaceChildren();
+    if (message) {
+      indexFile(f);
+      f.tableBox.append(h('p', { class: 'file-msg' }, message));
+    } else f.tableBox.append(renderTable(f));
+    f.tableBox.style.minHeight = '';
+    const loose = f.loose.map(threadEl);
+    if (S.composer && S.composer.path === f.path && !locate(f, S.composer)) loose.push(composerEl());
+    f.looseBox.replaceChildren(...loose);
+  }
+
+  function fileHead(f) {
+    const slash = f.path.lastIndexOf('/');
+    const path = h('span', { class: 'path', title: f.path },
+      h('bdi', {},
+        f.oldPath ? h('span', { class: 'from' }, `${f.oldPath} → `) : null,
+        h('span', { class: 'dirpart' }, f.path.slice(0, slash + 1)),
+        h('span', { class: 'base' }, f.path.slice(slash + 1)),
+      ),
+    );
+    const tagText = f.binary ? 'binary' : f.status === 'modified' ? '' : f.status === 'added' ? 'new' : f.status;
+    f.toggle = h('button', {
+      class: 'btn icon toggle',
+      type: 'button',
+      'aria-label': `Collapse or expand ${f.path}`,
+      onclick: () => toggleCollapsed(f),
+    }, icon('chevron'));
+    f.check = h('input', { type: 'checkbox', onchange: (e) => setViewed(f, e.currentTarget.checked) });
+    return h('header', { class: 'file-head' },
+      f.toggle,
+      path,
+      h('span', { class: 'stat' },
+        f.additions ? h('span', { class: 'a' }, `+${f.additions}`) : null,
+        f.deletions ? h('span', { class: 'd' }, `−${f.deletions}`) : null,
+      ),
+      tagText ? h('span', { class: 'tag' }, tagText) : null,
+      f.heavy ? h('span', { class: 'tag' }, 'large diff') : null,
+      h('span', { class: 'grow' }),
+      h('button', {
+        class: 'btn icon',
+        type: 'button',
+        'aria-label': `Comment on the whole file ${f.path}`,
+        title: 'Comment on the whole file',
+        onclick: () => commentOnFile(f),
+      }, icon('comment')),
+      h('label', { class: 'viewed' }, f.check, 'Viewed'),
+    );
+  }
+
+  function syncFile(f) {
+    const collapsed = S.collapsed.has(f.path);
+    f.el.classList.toggle('collapsed', collapsed);
+    f.el.classList.toggle('current', S.current === f);
+    f.toggle.setAttribute('aria-expanded', String(!collapsed));
+    f.check.checked = S.viewed.has(f.path);
+    if (!collapsed && f.near && (f.dirty || !f.rendered)) renderFile(f);
+  }
+
+  function toggleCollapsed(f) {
+    if (S.collapsed.has(f.path)) S.collapsed.delete(f.path);
+    else S.collapsed.add(f.path);
+    syncFile(f);
+    keepInView(f);
+  }
+
+  function setViewed(f, value) {
+    if (value) {
+      S.viewed.add(f.path);
+      S.collapsed.add(f.path);
+    } else {
+      S.viewed.delete(f.path);
+      S.collapsed.delete(f.path);
+    }
+    syncFile(f);
+    keepInView(f);
+    renderSide();
+    updateTop();
+    save();
+  }
+
+  // Collapsing a file the reader is deep inside would otherwise leave them further down the page.
+  function keepInView(f) {
+    if (main.scrollTop > f.el.offsetTop) main.scrollTop = f.el.offsetTop;
+  }
+
+  function commentOnFile(f) {
+    if (S.collapsed.has(f.path)) {
+      S.collapsed.delete(f.path);
+      syncFile(f);
+    }
+    f.near = true;
+    openComposer(f, null, null);
+  }
+
+  // --- Main column ----------------------------------------------------------------------------
+
+  let notesBox;
+  let observer;
+
+  function renderNotes() {
+    const general = S.threads.filter((t) => !t.path);
+    notesBox.replaceChildren();
+    if (S.agentSummary) {
+      notesBox.append(h('section', { class: 'note-block' }, h('h2', {}, 'From the agent'), richText(S.agentSummary)));
+    }
+    if (general.length) {
+      notesBox.append(
+        h('section', { class: 'note-block' }, h('h2', {}, 'Notes that are not tied to a file in this diff'), general.map(threadEl)),
+      );
+    }
+  }
+
+  function renderMain() {
+    notesBox = h('div');
+    const list = h('div');
+    observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const f = S.files[Number(entry.target.dataset.idx)];
+          if (entry.isIntersecting && !f.near) {
+            f.near = true;
+            syncFile(f);
+          }
+        }
+      },
+      { root: main, rootMargin: '1200px 0px' },
+    );
+    for (const f of S.files) {
+      f.looseBox = h('div', { class: 'file-threads' });
+      f.tableBox = h('div');
+      // Reserve roughly the table's height so the scrollbar is honest before the rows exist.
+      f.tableBox.style.minHeight = `${Math.min(f.rowCount, 400) * 20}px`;
+      f.el = h('section', { class: 'file', id: `file-${f.idx}`, 'aria-label': f.path, dataset: { idx: f.idx } },
+        fileHead(f),
+        h('div', { class: 'file-body' }, f.looseBox, f.tableBox),
+      );
+      list.append(f.el);
+      syncFile(f);
+      observer.observe(f.el);
+    }
+    main.replaceChildren(h('div', { id: 'banner' }), notesBox, list);
+    renderNotes();
+  }
+
+  function banner(message) {
+    const box = $('banner');
+    if (!box) return;
+    box.replaceChildren();
+    if (message) box.append(h('p', { class: 'banner', role: 'alert' }, message));
+  }
+
+  function setCurrent(f) {
+    if (S.current === f) return;
+    const before = S.current;
+    S.current = f;
+    if (before) before.el.classList.remove('current');
+    if (f) f.el.classList.add('current');
+    for (const leaf of $('panel').querySelectorAll('.leaf')) {
+      if (f && Number(leaf.dataset.idx) === f.idx) leaf.setAttribute('aria-current', 'true');
+      else leaf.removeAttribute('aria-current');
+    }
+  }
+
+  function go(f) {
+    main.scrollTop = f.el.offsetTop;
+    setCurrent(f);
+  }
+
+  let spyQueued = false;
+  main.addEventListener('scroll', () => {
+    if (spyQueued || !S.files.length) return;
+    spyQueued = true;
+    requestAnimationFrame(() => {
+      spyQueued = false;
+      const y = main.scrollTop + 8;
+      let lo = 0;
+      let hi = S.files.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (S.files[mid].el.offsetTop <= y) lo = mid;
+        else hi = mid - 1;
+      }
+      setCurrent(S.files[lo]);
+    });
+  });
+
+  function sortedThreads() {
+    const order = (t) => (t.path ? S.byPath.get(t.path).idx : -1);
+    return [...S.threads].sort((a, b) => order(a) - order(b) || (a._loc ? a._loc[1] : -1) - (b._loc ? b._loc[1] : -1));
+  }
+
+  function goThread(t) {
+    const f = t.path ? S.byPath.get(t.path) : null;
+    if (f) {
+      S.collapsed.delete(f.path);
+      f.near = true;
+      syncFile(f);
+      setCurrent(f);
+    }
+    const el = document.querySelector(`[data-thread="${t.id}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: 'center' });
+    el.focus({ preventScroll: true });
+  }
+
+  // --- Line selection -------------------------------------------------------------------------
+
+  let drag = null;
+
+  function rowIndexFrom(target, preferLeft) {
+    const tr = target.closest('tr.row');
+    if (!tr) return -1;
+    if (tr.dataset.i !== undefined) return Number(tr.dataset.i);
+    const first = preferLeft ? tr.dataset.l : tr.dataset.r;
+    const second = preferLeft ? tr.dataset.r : tr.dataset.l;
+    return first !== undefined ? Number(first) : second !== undefined ? Number(second) : -1;
+  }
+  function fileOf(target) {
+    const section = target.closest('.file');
+    return section ? S.files[Number(section.dataset.idx)] : null;
+  }
+  function commentOnRows(f, a, b) {
+    const lo = Math.min(a, b);
+    const hi = Math.max(a, b);
+    S.lastAnchor = { path: f.path, idx: hi };
+    openComposer(f, anchorOf(f.flat[lo]), anchorOf(f.flat[hi]));
+  }
+
+  main.addEventListener('mousedown', (e) => {
+    const button = e.target.closest('.ln');
+    if (!button || e.button !== 0) return;
+    const f = fileOf(button);
+    const idx = Number(button.dataset.i);
+    e.preventDefault();
+    if (e.shiftKey && S.lastAnchor && S.lastAnchor.path === f.path && S.lastAnchor.idx < f.flat.length) {
+      commentOnRows(f, S.lastAnchor.idx, idx);
+      return;
+    }
+    drag = { f, from: idx, to: idx, left: f.flat[idx].t === 'del' };
+    paintSelection(f, idx, idx);
+  });
+  main.addEventListener('mouseover', (e) => {
+    if (!drag || fileOf(e.target) !== drag.f) return;
+    const idx = rowIndexFrom(e.target, drag.left);
+    if (idx < 0 || idx === drag.to) return;
+    drag.to = idx;
+    paintSelection(drag.f, drag.from, drag.to);
+  });
+  window.addEventListener('mouseup', () => {
+    if (!drag) return;
+    const { f, from, to } = drag;
+    drag = null;
+    commentOnRows(f, from, to);
+  });
+  // Keyboard activation of a line number arrives as a click without a mouse press.
+  main.addEventListener('click', (e) => {
+    const button = e.target.closest('.ln');
+    if (!button || e.detail !== 0) return;
+    const idx = Number(button.dataset.i);
+    commentOnRows(fileOf(button), idx, idx);
+  });
+
+  // --- Sidebar and top bar --------------------------------------------------------------------
+
+  const STATUS_LETTER = { added: 'A', deleted: 'D', renamed: 'R', modified: 'M' };
+
+  function leaf(f, label) {
+    const count = fileThreads(f).length;
+    const viewed = S.viewed.has(f.path);
+    return h('li', {},
+      h('button', {
+        class: `leaf${viewed ? ' viewed' : ''}`,
+        type: 'button',
+        title: f.path,
+        dataset: { idx: f.idx },
+        'aria-current': S.current === f ? 'true' : null,
+        onclick: () => {
+          go(f);
+          $('app').classList.remove('side-open');
+        },
+      },
+        h('span', { class: `st ${f.status}`, title: f.status }, STATUS_LETTER[f.status]),
+        h('span', { class: 'name' }, label),
+        count ? h('span', { class: 'bubble', title: plural(count, 'thread') }, icon('comment'), String(count)) : null,
+        viewed ? h('span', { class: 'check', title: 'Viewed' }, icon('check')) : null,
+      ),
+    );
+  }
+
+  function treeList(node, prefix) {
+    const list = h('ul');
+    for (const name of [...node.dirs.keys()].sort()) {
+      // A chain of folders with nothing else in them reads better as one row.
+      let label = name;
+      let child = node.dirs.get(name);
+      while (child.files.length === 0 && child.dirs.size === 1) {
+        const [only] = child.dirs.keys();
+        label += `/${only}`;
+        child = child.dirs.get(only);
+      }
+      const full = `${prefix}${label}/`;
+      const open = !S.closedDirs.has(full);
+      list.append(
+        h('li', {},
+          h('button', {
+            class: 'dir',
+            type: 'button',
+            'aria-expanded': String(open),
+            onclick: () => {
+              if (open) S.closedDirs.add(full);
+              else S.closedDirs.delete(full);
+              renderSide();
+            },
+          }, icon('chevron'), h('span', { class: 'name' }, label)),
+          open ? treeList(child, full) : null,
+        ),
+      );
+    }
+    for (const f of node.files) list.append(leaf(f, f.path.slice(f.path.lastIndexOf('/') + 1)));
+    return list;
+  }
+
+  function renderSide() {
+    const panel = $('panel');
+    $('count-files').textContent = S.files.length;
+    $('count-comments').textContent = S.threads.length || '';
+    $('tab-files').setAttribute('aria-selected', String(S.tab === 'files'));
+    $('tab-comments').setAttribute('aria-selected', String(S.tab === 'comments'));
+    panel.setAttribute('aria-labelledby', `tab-${S.tab}`);
+    $('filter-wrap').hidden = S.tab !== 'files';
+    const scroll = panel.scrollTop;
+
+    if (S.tab === 'comments') {
+      if (!S.threads.length) {
+        panel.replaceChildren(h('p', { class: 'empty' }, 'No comments yet. Click a line number in the diff to start one.'));
+        return;
+      }
+      panel.replaceChildren(
+        h('ul', { class: 'clist' },
+          sortedThreads().map((t) => {
+            const first = t.comments[0];
+            const where = t.path ? `${t.path.slice(t.path.lastIndexOf('/') + 1)}, ${lineLabel(t)}` : 'General';
+            const replies = t.comments.length - 1;
+            const meta = [where, replies ? plural(replies, 'reply', 'replies') : '', t.resolved ? 'resolved' : ''];
+            return h('li', { class: t.resolved ? 'resolved' : '' },
+              h('button', { type: 'button', onclick: () => goThread(t) },
+                h('span', { class: 'at' }, meta.filter(Boolean).join(' · ')),
+                h('span', { class: 'snippet' }, `${first.author === 'agent' ? 'Agent' : 'You'}: ${first.body}`),
+              ),
+            );
+          }),
+        ),
+      );
+      return;
+    }
+
+    const query = S.filter.trim().toLowerCase();
+    if (query) {
+      const hits = S.files.filter((f) => f.path.toLowerCase().includes(query));
+      panel.replaceChildren(
+        hits.length
+          ? h('ul', { class: 'tree' }, hits.map((f) => leaf(f, f.path)))
+          : h('p', { class: 'empty' }, `No changed file matches "${S.filter.trim()}".`),
+      );
+      return;
+    }
+    const root = { dirs: new Map(), files: [] };
+    for (const f of S.files) {
+      let node = root;
+      const parts = f.path.split('/');
+      for (const part of parts.slice(0, -1)) {
+        if (!node.dirs.has(part)) node.dirs.set(part, { dirs: new Map(), files: [] });
+        node = node.dirs.get(part);
+      }
+      node.files.push(f);
+    }
+    const tree = treeList(root, '');
+    tree.className = 'tree';
+    panel.replaceChildren(tree);
+    panel.scrollTop = scroll;
+  }
+
+  function updateTop() {
+    const total = S.files.length;
+    const viewed = S.files.filter((f) => S.viewed.has(f.path)).length;
+    $('progress').hidden = false;
+    $('progress-text').textContent = `${viewed} of ${total} viewed`;
+    const segments = $('segments');
+    if (total <= 48) {
+      segments.replaceChildren(...S.files.map((f) => h('i', { class: S.viewed.has(f.path) ? 'on' : '' })));
+    } else {
+      const done = h('i', { class: 'on' });
+      const rest = h('i');
+      done.style.flexGrow = viewed;
+      rest.style.flexGrow = total - viewed;
+      segments.replaceChildren(...(viewed ? [done] : []), ...(viewed < total ? [rest] : []));
+    }
+    const count = S.threads.filter(mine).length;
+    $('finish-count').hidden = count === 0;
+    $('finish-count').textContent = count;
+    $('view-unified').setAttribute('aria-pressed', String(S.view === 'unified'));
+    $('view-split').setAttribute('aria-pressed', String(S.view === 'split'));
+    $('theme').setAttribute(
+      'aria-label',
+      window.DifficodeTheme.current() === 'dark' ? 'Switch to light theme' : 'Switch to dark theme',
+    );
+  }
+
+  function setView(view) {
+    if (S.view === view) return;
+    S.view = view;
+    setPref('view', view);
+    const anchor = S.current;
+    const offset = anchor ? main.scrollTop - anchor.el.offsetTop : 0;
+    for (const f of S.files) {
+      f.dirty = true;
+      syncFile(f);
+    }
+    if (anchor) main.scrollTop = anchor.el.offsetTop + Math.max(offset, 0);
+    updateTop();
+  }
+
+  // --- Finishing ------------------------------------------------------------------------------
+
+  const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
+  const finishDialog = $('finish-dialog');
+
+  function unfinishedCount() {
+    let count = S.composer && S.composer.text.trim() ? 1 : 0;
+    for (const t of S.threads) {
+      if ((t._reply || '').trim()) count++;
+      if (t._edit) count++;
+    }
+    return count;
+  }
+
+  function openFinish() {
+    if (S.phase !== 'review' || !S.model || finishDialog.open) return;
+    if (!S.verdict) S.verdict = S.threads.some((t) => !t.resolved && mine(t)) ? 'changes' : 'approve';
+    $('summary').value = S.summary;
+    for (const radio of finishDialog.querySelectorAll('input[name="verdict"]')) radio.checked = radio.value === S.verdict;
+    const total = S.files.length;
+    const viewed = S.files.filter((f) => S.viewed.has(f.path)).length;
+    const threads = S.threads.filter(mine).length;
+    const recap = $('recap');
+    recap.replaceChildren(`${plural(threads, 'thread')} with your comments. ${viewed} of ${total} files viewed.`);
+    if (viewed < total) {
+      recap.append(' ', h('span', { class: 'warn' }, `${plural(total - viewed, 'file is', 'files are')} not marked as viewed.`));
+    }
+    const open = unfinishedCount();
+    if (open) {
+      recap.append(' ', h('span', { class: 'warn' }, `${plural(open, 'comment box still has', 'comment boxes still have')} unsaved text, which will not be sent.`));
+    }
+    $('finish-error').hidden = true;
+    finishDialog.showModal();
+    autosize($('summary'));
+  }
+
+  async function submitReview() {
+    const button = $('submit');
+    button.disabled = true;
+    $('finish-error').hidden = true;
+    try {
+      clearTimeout(saveTimer);
+      const state = await api.submit(payload());
+      finishDialog.close();
+      enterOutbox(state);
+    } catch (err) {
+      $('finish-error').hidden = false;
+      $('finish-error').textContent = err.offline
+        ? 'difficode is not running any more, so the review cannot be sent. Start it again in the terminal and reload this page. Saved comments come back.'
+        : err.message;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  let ticker = 0;
+  let deadline = 0;
+  let fuse = null;
+
+  function outboxRecap() {
+    const total = S.files.length;
+    const viewed = S.files.filter((f) => S.viewed.has(f.path)).length;
+    const sent = S.threads.filter(mine);
+    const fact = (name, value) => [h('dt', {}, name), h('dd', {}, value)];
+    $('outbox-facts').replaceChildren(
+      ...fact('Verdict', VERDICT_LABEL[S.verdict] || VERDICT_LABEL.comment),
+      ...fact('Threads', sent.length ? `${sent.length}, ${sent.filter((t) => !t.resolved).length} open` : 'None'),
+      ...fact('Files viewed', `${viewed} of ${total}`),
+    );
+    $('outbox-summary').textContent = S.summary.trim();
+    $('outbox-list').replaceChildren(
+      ...sent.map((t) =>
+        h('li', {},
+          h('span', { class: 'at' }, t.path ? `${t.path}, ${lineLabel(t)}` : 'General'),
+          h('span', {}, t.comments.filter((c) => c.author === 'you').pop().body.split('\n')[0]),
+        ),
+      ),
+    );
+  }
+
+  function outboxActions(...buttons) {
+    $('outbox-actions').replaceChildren(...buttons);
+  }
+
+  function enterOutbox(state) {
+    S.phase = 'submitted';
+    S.markdown = state.markdown || '';
+    $('app').inert = true;
+    $('outbox').hidden = false;
+    $('outbox-title').textContent = 'Review submitted';
+    outboxRecap();
+    const undoButton = h('button', { class: 'btn primary', type: 'button', onclick: undo }, 'Undo');
+    outboxActions(
+      undoButton,
+      h('button', { class: 'btn', type: 'button', onclick: sendNow }, 'Send now'),
+      h('span', { class: 'hint' }, h('kbd', {}, MOD), ' ', h('kbd', {}, 'Z'), ' undoes'),
+    );
+    deadline = performance.now() + state.msLeft;
+    $('fuse').hidden = false;
+    fuse = $('fuse').animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], {
+      duration: Math.max(state.msLeft, 1),
+      fill: 'forwards',
+    });
+    const tick = () => {
+      const left = deadline - performance.now();
+      if (left <= 0) {
+        clearInterval(ticker);
+        confirmSent(0);
+        return;
+      }
+      $('outbox-lead').replaceChildren('Sending to the agent in ', h('b', {}, `${Math.ceil(left / 1000)} s`), '. Undo to keep editing.');
+    };
+    clearInterval(ticker);
+    ticker = setInterval(tick, 200);
+    tick();
+    undoButton.focus();
+  }
+
+  function leaveOutbox(message) {
+    clearInterval(ticker);
+    if (fuse) fuse.cancel();
+    S.phase = 'review';
+    $('outbox').hidden = true;
+    $('app').inert = false;
+    banner(message || '');
+    $('finish').focus();
+  }
+
+  async function undo() {
+    if (S.phase !== 'submitted') return;
+    try {
+      await api.undo();
+      leaveOutbox();
+    } catch (err) {
+      if (err.offline) return showSent(false);
+      confirmSent(0);
+    }
+  }
+
+  async function sendNow() {
+    if (S.phase !== 'submitted') return;
+    clearInterval(ticker);
+    try {
+      const state = await api.send();
+      if (state.phase === 'sent') showSent(true);
+      else leaveOutbox(state.error || 'The review was not sent.');
+    } catch (err) {
+      if (err.offline) showSent(false);
+      else leaveOutbox(err.message);
+    }
+  }
+
+  async function confirmSent(attempt) {
+    if (S.phase !== 'submitted') return;
+    $('outbox-lead').textContent = 'Sending to the agent.';
+    try {
+      const state = await api.state();
+      if (state.phase === 'sent') return showSent(true);
+      if (state.phase === 'open') return leaveOutbox(state.error || 'The review was not sent.');
+      if (attempt < 20) return setTimeout(() => confirmSent(attempt + 1), 250);
+      showSent(false);
+    } catch (_) {
+      showSent(false);
+    }
+  }
+
+  function showSent(confirmed) {
+    clearInterval(ticker);
+    S.phase = 'sent';
+    $('fuse').hidden = true;
+    $('outbox-title').textContent = confirmed ? 'Sent to agent' : 'Delivery not confirmed';
+    $('outbox-lead').textContent = api.demo
+      ? 'This is the demo with sample data, so nothing left this page.'
+      : confirmed
+      ? "The review is in your agent's terminal. You can close this tab."
+      : 'difficode stopped answering before it confirmed the review. Check the terminal where it runs, or copy the review and paste it to the agent.';
+    const copy = h('button', {
+      class: 'btn',
+      type: 'button',
+      onclick: async () => {
+        try {
+          await navigator.clipboard.writeText(S.markdown);
+          copy.textContent = 'Copied';
+        } catch (_) {
+          copy.textContent = 'Copying is blocked in this browser';
+        }
+      },
+    }, 'Copy review as Markdown');
+    outboxActions(S.markdown ? copy : null);
+    $('outbox-title').focus();
+  }
+
+  // --- Events ---------------------------------------------------------------------------------
+
+  $('finish').addEventListener('click', openFinish);
+  $('finish-cancel').addEventListener('click', () => finishDialog.close());
+  $('finish-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    submitReview();
+  });
+  $('summary').addEventListener('input', (e) => {
+    S.summary = e.currentTarget.value;
+    autosize(e.currentTarget);
+    save();
+  });
+  finishDialog.addEventListener('change', (e) => {
+    if (e.target.name !== 'verdict') return;
+    S.verdict = e.target.value;
+    save();
+  });
+  finishDialog.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      submitReview();
+    }
+  });
+  $('help-open').addEventListener('click', () => $('help-dialog').showModal());
+  $('view-unified').addEventListener('click', () => setView('unified'));
+  $('view-split').addEventListener('click', () => setView('split'));
+  $('theme').addEventListener('click', () => {
+    window.DifficodeTheme.toggle();
+    updateTop();
+  });
+  $('tab-files').addEventListener('click', () => {
+    S.tab = 'files';
+    renderSide();
+  });
+  $('tab-comments').addEventListener('click', () => {
+    S.tab = 'comments';
+    renderSide();
+  });
+  $('filter').addEventListener('input', (e) => {
+    S.filter = e.currentTarget.value;
+    renderSide();
+  });
+  $('side-toggle').addEventListener('click', (e) => {
+    const open = $('app').classList.toggle('side-open');
+    e.currentTarget.setAttribute('aria-expanded', String(open));
+  });
+  for (const el of document.querySelectorAll('#mod-key, kbd.mod')) el.textContent = MOD;
+
+  function step(list, current, delta) {
+    if (!list.length) return null;
+    const at = list.indexOf(current);
+    return list[Math.min(Math.max(at + delta, 0), list.length - 1)];
+  }
+  let threadCursor = null;
+
+  document.addEventListener('keydown', (e) => {
+    if (S.phase === 'submitted') {
+      if (e.key.toLowerCase() === 'z' && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        undo();
+      }
+      return;
+    }
+    if (S.phase !== 'review' || !S.model || document.querySelector('dialog[open]')) return;
+    const typing = e.target.closest('input, textarea, select, [contenteditable]');
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !typing) {
+      e.preventDefault();
+      openFinish();
+      return;
+    }
+    if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+    const f = S.current;
+    switch (e.key) {
+      case 'j':
+      case 'k': {
+        const next = step(S.files, f, e.key === 'j' ? 1 : -1);
+        if (next) go(next);
+        break;
+      }
+      case 'n':
+      case 'p': {
+        const all = sortedThreads();
+        threadCursor = all.includes(threadCursor) ? step(all, threadCursor, e.key === 'n' ? 1 : -1) : all[0];
+        if (threadCursor) goThread(threadCursor);
+        break;
+      }
+      case 'v':
+        if (f) setViewed(f, !S.viewed.has(f.path));
+        break;
+      case 'x':
+        if (f) toggleCollapsed(f);
+        break;
+      case 'c':
+        if (f) commentOnFile(f);
+        break;
+      case 's':
+        setView(S.view === 'split' ? 'unified' : 'split');
+        break;
+      case 't':
+        window.DifficodeTheme.toggle();
+        updateTop();
+        break;
+      case '/':
+        S.tab = 'files';
+        renderSide();
+        $('app').classList.add('side-open');
+        $('filter').focus();
+        break;
+      case '?':
+        $('help-dialog').showModal();
+        break;
+      case 'Escape':
+        if (S.composer) {
+          const path = S.composer.path;
+          S.composer = null;
+          rerender(path);
+        }
+        return;
+      default:
+        return;
+    }
+    e.preventDefault();
+  });
+
+  // --- Start ----------------------------------------------------------------------------------
+
+  function fatal(title, text) {
+    main.replaceChildren(h('div', { class: 'state' }, h('h1', {}, title), h('p', {}, text)));
+  }
+
+  async function start() {
+    let data;
+    try {
+      data = await api.load();
+    } catch (err) {
+      if (err.status === 401) {
+        fatal('Open the link from your terminal', 'This tab has no access to the review. difficode prints a link when it starts: open that one.');
+      } else if (err.offline) {
+        fatal('difficode is not running', 'Start it again in your terminal and open the new link. Comments you saved come back when the diff is the same.');
+      } else fatal('The diff could not be loaded', err.message);
+      return;
+    }
+
+    S.model = data.model;
+    S.agentSummary = data.agentSummary || '';
+    S.files = data.model.files;
+    S.files.forEach((f, idx) => {
+      f.idx = idx;
+      f.lang = HL.languageOf(f.path);
+      f.blocks = buildBlocks(f);
+      f.rowCount = f.hunks.reduce((sum, hunk) => sum + hunk.rows.length, 0);
+      f.heavy = f.rowCount > HEAVY_ROWS;
+      f.near = false;
+      S.byPath.set(f.path, f);
+      indexFile(f);
+      if (f.heavy) S.collapsed.add(f.path);
+    });
+    const draft = data.draft || {};
+    S.threads = draft.threads || [];
+    S.summary = draft.summary || '';
+    S.verdict = draft.verdict || null;
+    for (const path of draft.viewed || []) {
+      S.viewed.add(path);
+      S.collapsed.add(path);
+    }
+
+    const model = data.model;
+    document.title = `${model.repo} · difficode`;
+    $('where').replaceChildren(
+      h('b', {}, model.repo),
+      ' on ',
+      h('code', {}, model.branch),
+      ', ',
+      h('code', {}, model.compare.from),
+      ' → ',
+      h('code', {}, model.compare.to),
+    );
+    $('finish').disabled = false;
+    renderMain();
+    setCurrent(S.files.find((f) => !S.viewed.has(f.path)) || S.files[0]);
+    renderSide();
+    updateTop();
+    if (S.current && S.current.idx > 0) go(S.current);
+
+    if (data.phase === 'submitted') enterOutbox(data);
+    else if (data.phase === 'sent') {
+      S.markdown = data.markdown || '';
+      $('app').inert = true;
+      $('outbox').hidden = false;
+      outboxRecap();
+      showSent(true);
+    }
+  }
+
+  start();
+})();

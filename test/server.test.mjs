@@ -1,0 +1,157 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { startServer } from '../src/server.mjs';
+import { openStore } from '../src/store.mjs';
+
+const UI_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui');
+const model = {
+  repo: 'demo',
+  branch: 'main',
+  compare: { from: 'HEAD', to: 'working tree' },
+  hash: 'm',
+  additions: 1,
+  deletions: 0,
+  files: [{ path: 'a.kt', hash: 'h-a', status: 'modified', hunks: [] }],
+};
+const review = {
+  verdict: 'changes',
+  summary: 'Please fix.',
+  viewed: ['a.kt'],
+  threads: [{ id: 't1', path: 'a.kt', start: null, end: null, comments: [{ id: 'c1', author: 'you', body: 'Rename this.', at: 1 }] }],
+};
+
+let dir;
+before(async () => {
+  dir = await mkdtemp(path.join(os.tmpdir(), 'difficode-test-'));
+});
+after(() => rm(dir, { recursive: true, force: true }));
+
+async function start(name, undoSeconds) {
+  const store = openStore(path.join(dir, name));
+  const server = await startServer({
+    model,
+    readNewSide: async (p) => (p === 'a.kt' ? ['one', 'two'] : null),
+    agent: { summary: 'What I did.', threads: [] },
+    store,
+    uiDir: UI_DIR,
+    port: 0,
+    undoSeconds,
+  });
+  const origin = `http://127.0.0.1:${server.port}`;
+  const request = (method, url, body, headers = {}) =>
+    fetch(origin + url, {
+      method,
+      redirect: 'manual',
+      headers: { Cookie: server.cookie, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  return { server, store, origin, request };
+}
+
+test('only the printed link opens the session', async () => {
+  const { server, origin, request } = await start('auth', 60);
+  try {
+    assert.equal((await fetch(`${origin}/api/review`)).status, 401, 'no cookie');
+    assert.equal((await request('GET', '/api/review', undefined, { Cookie: `dc_${server.port}=${'0'.repeat(48)}` })).status, 401);
+    assert.equal((await fetch(`${origin}/open/${'0'.repeat(32)}`, { redirect: 'manual' })).status, 403, 'wrong token');
+
+    const opened = await fetch(server.url, { redirect: 'manual' });
+    assert.equal(opened.status, 302);
+    assert.equal(opened.headers.get('location'), '/');
+    const cookie = opened.headers.get('set-cookie');
+    assert.match(cookie, /HttpOnly; SameSite=Strict$/);
+    assert.equal(cookie.split(';')[0], server.cookie);
+
+    const loaded = await request('GET', '/api/review');
+    assert.equal(loaded.status, 200);
+    assert.match(loaded.headers.get('content-security-policy'), /default-src 'none'/);
+    const data = await loaded.json();
+    assert.deepEqual([data.phase, data.agentSummary, data.draft.verdict], ['open', 'What I did.', null]);
+
+    assert.equal((await request('PUT', '/api/draft', review, { Origin: 'http://evil.example' })).status, 403, 'cross-origin write');
+    assert.equal((await request('PUT', '/api/draft', review, { 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+    assert.equal((await request('POST', '/api/undo', undefined, { 'Content-Type': 'text/plain' })).status, 415);
+    // fetch does not let a caller set Host, so this one goes through node:http.
+    const rebound = await new Promise((resolve, reject) => {
+      http
+        .get({ host: '127.0.0.1', port: server.port, path: '/api/review', headers: { Host: 'evil.example', Cookie: server.cookie } }, (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        })
+        .on('error', reject);
+    });
+    assert.equal(rebound, 403, 'a page on another host name cannot reach the API through DNS rebinding');
+
+    assert.deepEqual((await (await request('GET', '/api/file?path=a.kt')).json()).lines, ['one', 'two']);
+    assert.equal((await request('GET', '/api/file?path=../../etc/passwd')).status, 404);
+    assert.equal((await fetch(`${origin}/../src/server.mjs`)).status, 404);
+    assert.equal((await fetch(`${origin}/`)).status, 200, 'the page itself holds no secrets');
+  } finally {
+    server.close();
+    await server.closed;
+  }
+});
+
+test('a draft is saved and comes back in the next session', async () => {
+  const first = await start('draft', 60);
+  assert.equal((await first.request('PUT', '/api/draft', { ...review, verdict: null })).status, 200);
+  const reloaded = await (await first.request('GET', '/api/review')).json();
+  assert.equal(reloaded.draft.threads[0].comments[0].body, 'Rename this.', 'a reload in the same session sees the draft');
+  first.server.close();
+  await first.server.closed;
+
+  const second = await start('draft', 60);
+  try {
+    const { draft } = await (await second.request('GET', '/api/review')).json();
+    assert.deepEqual(draft.viewed, ['a.kt']);
+    assert.equal(draft.verdict, null, 'an unchosen verdict stays unchosen');
+    assert.equal(draft.threads[0].comments[0].body, 'Rename this.');
+  } finally {
+    second.server.close();
+    await second.server.closed;
+  }
+});
+
+test('submit can be undone, and is sent once the undo window passes', async () => {
+  const { server, store, request } = await start('flow', 0.3);
+  assert.equal((await request('POST', '/api/send', {})).status, 409, 'nothing submitted yet');
+
+  let state = await (await request('POST', '/api/submit', review)).json();
+  assert.equal(state.phase, 'submitted');
+  assert.ok(state.msLeft > 0 && state.msLeft <= 300);
+  assert.match(state.markdown, /# Code review: changes requested/);
+  assert.equal((await request('PUT', '/api/draft', review)).status, 409, 'no edits while submitted');
+
+  state = await (await request('POST', '/api/undo', {})).json();
+  assert.equal(state.phase, 'open');
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  assert.equal((await (await request('GET', '/api/state')).json()).phase, 'open', 'an undone review is not sent later');
+  assert.equal(await store.readText('review.md'), null);
+
+  await request('POST', '/api/submit', { ...review, summary: 'Second try.' });
+  const sent = await server.sent;
+  assert.equal(sent.result.summary, 'Second try.');
+  assert.equal(sent.result.threads[0].comments[0].body, 'Rename this.');
+  assert.equal(await store.readText('review.md'), sent.markdown);
+  assert.deepEqual((await store.readJson('review.json')).files.notViewed, []);
+  const kept = await store.readJson('draft.json');
+  assert.deepEqual([kept.viewed, kept.threads, kept.summary], [['a.kt'], [], ''], 'only "viewed" carries to the next round');
+
+  assert.equal((await (await request('GET', '/api/state')).json()).phase, 'sent');
+  assert.equal((await request('POST', '/api/undo', {})).status, 409, 'too late to undo');
+  await server.closed;
+});
+
+test('send now skips the rest of the undo window', async () => {
+  const { server, request } = await start('now', 60);
+  await request('POST', '/api/submit', review);
+  const state = await (await request('POST', '/api/send', {})).json();
+  assert.equal(state.phase, 'sent');
+  assert.equal((await server.sent).result.verdict, 'changes');
+  await server.closed;
+});
