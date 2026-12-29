@@ -84,8 +84,7 @@
         video.play().catch(function () {
           /* the browser wants a click first, and the button is there */
         });
-      } else if (!video.paused) {
-        // Safari starts the download when a video that never played is paused.
+      } else {
         video.pause();
       }
     }
@@ -95,11 +94,6 @@
     }
     video.addEventListener('play', show);
     video.addEventListener('pause', show);
-    // Only browsers that ignore the loop attribute get here.
-    video.addEventListener('ended', function () {
-      video.currentTime = 0;
-      update();
-    });
     play.addEventListener('click', function () {
       wanted = video.paused;
       update();

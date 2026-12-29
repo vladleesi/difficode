@@ -47,7 +47,11 @@ test('the theme follows the system until it is switched, and again after switchi
 /** Playwright's WebKit has no video decoder on every system. */
 const decodes = (page) => video(page).evaluate((v) => [...v.querySelectorAll('source')].some((s) => v.canPlayType(s.type) === 'probably' || (v.canPlayType(s.type) === 'maybe' && s.type === 'video/mp4')));
 
-test('the recording is fetched only once it is on screen', async ({ page, site }) => {
+/** Safari runs on macOS only. WebKit's builds for other systems ignore preload="none" and stop at the end of a loop. */
+const notSafari = (browserName) => browserName === 'webkit' && process.platform !== 'darwin';
+
+test('the recording is fetched only once it is on screen', async ({ page, site, browserName }) => {
+  test.skip(notSafari(browserName), 'this WebKit loads videos differently from Safari');
   const films = [];
   page.on('request', (r) => /review\.(webm|mp4)/.test(r.url()) && films.push(r.url()));
   await page.goto(site);
@@ -59,7 +63,8 @@ test('the recording is fetched only once it is on screen', async ({ page, site }
   await expect.poll(() => films.length).toBeGreaterThan(0);
 });
 
-test('the recording loops on screen, rests off screen, and stays paused when asked', async ({ page, site }) => {
+test('the recording loops on screen, rests off screen, and stays paused when asked', async ({ page, site, browserName }) => {
+  test.skip(notSafari(browserName), 'this WebKit loops videos differently from Safari');
   await page.goto(site);
   test.skip(!(await decodes(page)), 'this browser cannot decode the recording');
   const paused = () => video(page).evaluate((v) => v.paused);
@@ -70,7 +75,7 @@ test('the recording loops on screen, rests off screen, and stays paused when ask
 
   await video(page).evaluate((v) => (v.currentTime = v.duration - 0.3));
   await expect.poll(() => time(page), 'it starts over').toBeLessThan(5);
-  expect(await paused()).toBe(false);
+  await expect.poll(paused, 'it keeps playing').toBe(false);
 
   await top();
   await expect.poll(paused, 'it rests off screen').toBe(true);
@@ -101,8 +106,8 @@ test('the link to the recording scrolls smoothly, or jumps with reduced motion',
     return page.evaluate(() => new Set(window.stops).size);
   };
   const smooth = await stops('no-preference');
-  // A slow machine merges the scroll events of the other browsers into one.
-  if (browserName === 'chromium') expect(smooth).toBeGreaterThan(3);
+  // Counted where it is reliable: slow machines merge scroll events, and CI's Windows does not animate scrolling.
+  if (browserName === 'chromium' && process.platform !== 'win32') expect(smooth).toBeGreaterThan(3);
   expect(await stops('reduce')).toBeLessThanOrEqual(1);
 });
 
