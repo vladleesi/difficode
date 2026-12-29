@@ -55,7 +55,8 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - run: npm ci
-      - run: npx playwright install --with-deps
+      # On Windows the extra packages take three minutes, and no test needs them.
+      - run: npx playwright install ${{ matrix.os != 'windows' && '--with-deps' || '' }}
       - run: npm run test:browser
 
   pages:
