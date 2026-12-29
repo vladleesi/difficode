@@ -171,3 +171,22 @@ test('a comment box opened near the bottom of the window is fully visible', asyn
   await page.keyboard.press('Escape');
   await expect(page.locator('.composer')).toHaveCount(0);
 });
+
+test('the viewed checkbox works from the label and the keyboard, and keeps still when asked', async ({ page, review }) => {
+  void review;
+  const box = file(page, 'new.js').getByRole('checkbox', { name: 'Viewed' });
+  const tick = () => box.evaluate((el) => getComputedStyle(el, '::before').clipPath);
+  const moves = () => box.evaluate((el) => [getComputedStyle(el), getComputedStyle(el, '::before')].some((s) => parseFloat(s.transitionDuration) > 0));
+  const hidden = await tick();
+
+  await file(page, 'new.js').getByText('Viewed', { exact: true }).click();
+  await expect(box).toBeChecked();
+  await expect.poll(tick, 'the tick is drawn').not.toBe(hidden);
+  await box.press('Space');
+  await expect(box).not.toBeChecked();
+  await expect.poll(tick, 'and taken away').toBe(hidden);
+
+  expect(await moves()).toBe(true);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await moves()).toBe(false);
+});
