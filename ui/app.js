@@ -44,6 +44,8 @@
     return svg;
   }
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
+  /** Keys pressed while an input method composes a word belong to it. Safari reports only the key code. */
+  const composing = (e) => e.isComposing || e.keyCode === 229;
   const uid = (prefix) => `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
   function pref(key, fallback) {
@@ -314,7 +316,9 @@
       : date.toLocaleDateString([], { month: 'short', day: 'numeric' });
   }
 
+  const FITS = CSS.supports('field-sizing', 'content');
   function autosize(area) {
+    if (FITS) return; // the stylesheet does it
     area.style.height = 'auto';
     area.style.height = `${area.scrollHeight}px`;
   }
@@ -330,7 +334,7 @@
         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
           e.preventDefault();
           onSubmit();
-        } else if (e.key === 'Escape' && onCancel) {
+        } else if (e.key === 'Escape' && onCancel && !composing(e)) {
           e.preventDefault();
           e.stopPropagation();
           onCancel();
@@ -342,6 +346,14 @@
   }
 
   // --- Threads --------------------------------------------------------------------------------
+
+  /** The control a comment started from, so the keyboard continues there when its box closes. */
+  function placeOf(anchored) {
+    const f = S.byPath.get(anchored.path);
+    if (!f) return null;
+    const at = f.keys && locate(f, anchored);
+    return at ? `#file-${f.idx} .ln[data-i="${at[1]}"]` : `#file-${f.idx} .on-file`;
+  }
 
   function rerender(pathOrNull) {
     const f = pathOrNull ? S.byPath.get(pathOrNull) : null;
@@ -370,6 +382,7 @@
         h('button', {
           class: 'btn quiet',
           type: 'button',
+          dataset: { edit: c.id },
           onclick: () => {
             t._edit = { id: c.id, text: c.body };
             S.focus = `[data-thread="${t.id}"] .edit`;
@@ -415,11 +428,13 @@
       if (!body) return;
       c.body = body;
       t._edit = null;
+      S.focus = `[data-edit="${c.id}"]`;
       rerender(t.path);
       save();
     };
     const cancelEdit = () => {
       t._edit = null;
+      S.focus = `[data-edit="${c.id}"]`;
       rerender(t.path);
     };
     el.append(
@@ -434,13 +449,19 @@
 
   function removeComment(t, c) {
     t.comments = t.comments.filter((x) => x !== c);
-    if (t.comments.length === 0) S.threads = S.threads.filter((x) => x !== t);
+    S.focus = `[data-thread="${t.id}"]`;
+    if (t.comments.length === 0) {
+      S.threads = S.threads.filter((x) => x !== t);
+      S.focus = placeOf(t);
+    }
     rerender(t.path);
     save();
   }
 
+  const threadPlace = (t) => (t.path ? `${t.path.slice(t.path.lastIndexOf('/') + 1)}, ${lineLabel(t)}` : 'the whole change');
+
   function threadEl(t) {
-    const el = h('article', { class: `thread${t.resolved ? ' resolved' : ''}`, dataset: { thread: t.id }, tabindex: '-1' });
+    const el = h('article', { class: `thread${t.resolved ? ' resolved' : ''}`, dataset: { thread: t.id }, tabindex: '-1', 'aria-label': `Thread on ${threadPlace(t)}` });
     const note = t.outdated
       ? `Was on ${t.outdated}`
       : t.path && t.start && !t._loc
@@ -462,11 +483,12 @@
           h('span', {}, 'Resolved'),
           h('span', { class: 'snippet' }, t.comments[0].body.split('\n')[0]),
           h('button', {
-            class: 'btn quiet',
+            class: 'btn quiet peek',
             type: 'button',
             'aria-expanded': String(!!t._open),
             onclick: () => {
               t._open = !t._open;
+              S.focus = `[data-thread="${t.id}"] .peek`;
               rerender(t.path);
             },
           }, t._open ? 'Hide' : 'Show'),
@@ -518,10 +540,6 @@
       rerender(c.path);
       save();
     };
-    const cancel = () => {
-      S.composer = null;
-      rerender(c.path);
-    };
     const button = h('button', { class: 'btn ink', type: 'button', disabled: !c.text.trim(), onclick: add }, 'Add comment');
     return h('div', { class: 'composer' },
       h('p', { class: 'range' }, lineLabel(c, true)),
@@ -532,14 +550,21 @@
           button.disabled = !v.trim();
         },
         add,
-        cancel,
+        closeComposer,
       ),
       h('div', { class: 'row-actions' },
         button,
-        h('button', { class: 'btn quiet', type: 'button', onclick: cancel }, 'Cancel'),
+        h('button', { class: 'btn quiet', type: 'button', onclick: closeComposer }, 'Cancel'),
         h('span', { class: 'hint' }, h('kbd', {}, MOD), ' ', h('kbd', {}, 'Enter'), ' adds it'),
       ),
     );
+  }
+
+  function closeComposer() {
+    const c = S.composer;
+    S.composer = null;
+    S.focus = placeOf(c);
+    rerender(c.path);
   }
 
   function openComposer(f, start, end) {
@@ -651,7 +676,7 @@
     const hasBefore = blockIndex > 0;
     const box = h('div', { class: 'gap-in' });
     const button = (label, mode) =>
-      h('button', { type: 'button', onclick: () => expandGap(f, gap, mode) }, label);
+      h('button', { type: 'button', dataset: { gap: gap.from }, onclick: () => expandGap(f, gap, mode) }, label);
     if (gap.to === Infinity) box.append(button('Show the lines below', 'probe'));
     else {
       const size = gap.to - gap.from + 1;
@@ -678,11 +703,14 @@
     if (at < 0) return;
     if (gap.to === Infinity) gap.to = f.lines.length;
     const size = gap.to - gap.from + 1;
+    const focused = f.tableBox.contains(document.activeElement);
+    let shown = null;
     if (mode === 'probe') mode = size <= SMALL_GAP ? 'all' : null;
     if (mode && size > 0) {
       const from = mode === 'last' ? Math.max(gap.from, gap.to - STEP + 1) : gap.from;
       const to = mode === 'first' ? Math.min(gap.to, gap.from + STEP - 1) : gap.to;
       const rows = [];
+      shown = from;
       for (let n = from; n <= to; n++) rows.push({ t: 'ctx', o: n + gap.delta, n, s: f.lines[n - 1] ?? '' });
       const next = f.blocks[at + 1];
       f.blocks.splice(
@@ -695,6 +723,10 @@
     }
     f.blocks = tidyBlocks(f.blocks);
     renderFile(f);
+    if (!focused) return;
+    // The button is gone, so the keyboard goes on from the first line it showed.
+    const next = shown === null ? f.tableBox.querySelector(`[data-gap="${gap.from}"]`) : f.tableBox.querySelector(`.ln[data-i="${f.keys.get(`n${shown}`)}"]`);
+    (next || [...f.tableBox.querySelectorAll('.ln')].pop()).focus({ preventScroll: true });
   }
 
   function renderTable(f) {
@@ -702,7 +734,7 @@
     const split = S.view === 'split';
     const span = split ? 4 : 3;
     const col = (cls) => h('col', { class: cls });
-    const table = h('table', { class: `diff ${split ? 'split' : 'unified'}` },
+    const table = h('table', { class: `diff ${split ? 'split' : 'unified'}`, 'aria-label': `Changes in ${f.path}` },
       h('colgroup', {}, split ? [col('num'), col(''), col('num'), col('')] : [col('num'), col('num'), col('')]),
     );
     const tbody = h('tbody');
@@ -807,7 +839,7 @@
 
   function fileHead(f) {
     const slash = f.path.lastIndexOf('/');
-    const path = h('span', { class: 'path', title: f.path },
+    const path = h('h2', { class: 'path', title: f.path },
       h('bdi', {},
         f.oldPath ? h('span', { class: 'from' }, `${f.oldPath} → `) : null,
         h('span', { class: 'dirpart' }, f.path.slice(0, slash + 1)),
@@ -821,7 +853,7 @@
       'aria-label': `Collapse or expand ${f.path}`,
       onclick: () => toggleCollapsed(f),
     }, icon('chevron'));
-    f.check = h('input', { type: 'checkbox', onchange: (e) => setViewed(f, e.currentTarget.checked) });
+    f.check = h('input', { type: 'checkbox', 'aria-label': `Viewed ${f.path}`, onchange: (e) => setViewed(f, e.currentTarget.checked) });
     return h('header', { class: 'file-head' },
       f.toggle,
       path,
@@ -833,7 +865,7 @@
       f.heavy ? h('span', { class: 'tag' }, 'large diff') : null,
       h('span', { class: 'grow' }),
       h('button', {
-        class: 'btn icon',
+        class: 'btn icon on-file',
         type: 'button',
         'aria-label': `Comment on the whole file ${f.path}`,
         title: 'Comment on the whole file',
@@ -921,12 +953,16 @@
       },
       { root: main, rootMargin: '1200px 0px' },
     );
+    // Files the window shows first are drawn at once. Waiting for the observer would move the ones below them.
+    let room = window.innerHeight + 1200;
     for (const f of S.files) {
+      f.near = room > 0;
+      room -= 44 + (S.collapsed.has(f.path) ? 0 : Math.min(f.rowCount, 400) * 20);
       f.looseBox = h('div', { class: 'file-threads' });
       f.tableBox = h('div');
       // Reserve roughly the table's height so the scrollbar is honest before the rows exist.
       f.tableBox.style.minHeight = `${Math.min(f.rowCount, 400) * 20}px`;
-      f.el = h('section', { class: 'file', id: `file-${f.idx}`, 'aria-label': f.path, dataset: { idx: f.idx } },
+      f.el = h('section', { class: 'file', id: `file-${f.idx}`, dataset: { idx: f.idx, path: f.path } },
         fileHead(f),
         h('div', { class: 'file-body' }, f.looseBox, f.tableBox),
       );
@@ -934,7 +970,7 @@
       syncFile(f);
       observer.observe(f.el);
     }
-    main.replaceChildren(h('div', { id: 'banner' }), notesBox, list);
+    main.replaceChildren(h('h1', { class: 'unseen' }, `Changes in ${S.model.repo}`), h('div', { id: 'banner' }), notesBox, list);
     renderNotes();
   }
 
@@ -957,8 +993,11 @@
     }
   }
 
+  // A short file near the end cannot reach the top of the window. It stays the current one until the reader scrolls.
+  let jumpedTo = -1;
   function go(f) {
     main.scrollTop = f.el.offsetTop;
+    jumpedTo = main.scrollTop;
     setCurrent(f);
   }
 
@@ -968,6 +1007,8 @@
     spyQueued = true;
     requestAnimationFrame(() => {
       spyQueued = false;
+      if (main.scrollTop === jumpedTo) return;
+      jumpedTo = -1;
       const y = main.scrollTop + 8;
       let lo = 0;
       let hi = S.files.length - 1;
@@ -986,6 +1027,7 @@
   }
 
   function goThread(t) {
+    if (listOpen()) setList(false);
     const f = t.path ? S.byPath.get(t.path) : null;
     if (f) {
       S.collapsed.delete(f.path);
@@ -996,6 +1038,7 @@
     const el = document.querySelector(`[data-thread="${t.id}"]`);
     if (!el) return;
     el.scrollIntoView({ block: 'center' });
+    jumpedTo = main.scrollTop;
     el.focus({ preventScroll: true });
   }
 
@@ -1060,6 +1103,14 @@
 
   const STATUS_LETTER = { added: 'A', deleted: 'D', renamed: 'R', modified: 'M' };
 
+  /** Below 900px the file list lies over the diff and this button opens it. */
+  const listOverDiff = () => $('side-toggle').offsetParent !== null;
+  const listOpen = () => listOverDiff() && $('app').classList.contains('side-open');
+  function setList(open) {
+    $('app').classList.toggle('side-open', open);
+    $('side-toggle').setAttribute('aria-expanded', String(open));
+  }
+
   function leaf(f, label) {
     const count = fileThreads(f).length;
     const viewed = S.viewed.has(f.path);
@@ -1068,17 +1119,21 @@
         class: `leaf${viewed ? ' viewed' : ''}`,
         type: 'button',
         title: f.path,
-        dataset: { idx: f.idx },
+        dataset: { idx: f.idx, key: f.path },
         'aria-current': S.current === f ? 'true' : null,
         onclick: () => {
           go(f);
-          $('app').classList.remove('side-open');
+          if (!listOpen()) return;
+          setList(false);
+          main.focus({ preventScroll: true });
         },
       },
-        h('span', { class: `st ${f.status}`, title: f.status }, STATUS_LETTER[f.status]),
+        h('span', { class: `st ${f.status}`, title: f.status, 'aria-hidden': 'true' }, STATUS_LETTER[f.status]),
         h('span', { class: 'name' }, label),
+        h('span', { class: 'unseen' }, `, ${f.status}${count ? ', ' : ''}`),
         count ? h('span', { class: 'bubble', title: plural(count, 'thread') }, icon('comment'), String(count)) : null,
-        viewed ? h('span', { class: 'check', title: 'Viewed' }, icon('check')) : null,
+        h('span', { class: 'unseen' }, `${count ? (count === 1 ? ' thread' : ' threads') : ''}${viewed ? ', viewed' : ''}`),
+        viewed ? h('span', { class: 'check', title: 'Viewed', 'aria-hidden': 'true' }, icon('check')) : null,
       ),
     );
   }
@@ -1101,6 +1156,7 @@
           h('button', {
             class: 'dir',
             type: 'button',
+            dataset: { key: full },
             'aria-expanded': String(open),
             onclick: () => {
               if (open) S.closedDirs.add(full);
@@ -1116,22 +1172,41 @@
     return list;
   }
 
+  /** Replaces the list and keeps the keyboard on the same row. */
+  function fillPanel(content) {
+    const panel = $('panel');
+    const key = panel.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+    const scroll = panel.scrollTop;
+    panel.replaceChildren(content);
+    panel.scrollTop = scroll;
+    panel.tabIndex = panel.querySelector('button') ? -1 : 0;
+    if (key == null) return;
+    for (const row of panel.querySelectorAll('[data-key]')) if (row.dataset.key === key) row.focus({ preventScroll: true });
+  }
+
+  function setTab(name) {
+    S.tab = name;
+    $('panel').scrollTop = 0;
+    renderSide();
+  }
+
   function renderSide() {
     const panel = $('panel');
     $('count-files').textContent = S.files.length;
     $('count-comments').textContent = S.threads.length || '';
-    $('tab-files').setAttribute('aria-selected', String(S.tab === 'files'));
-    $('tab-comments').setAttribute('aria-selected', String(S.tab === 'comments'));
+    for (const name of ['files', 'comments']) {
+      $(`tab-${name}`).setAttribute('aria-selected', String(S.tab === name));
+      $(`tab-${name}`).tabIndex = S.tab === name ? 0 : -1;
+    }
     panel.setAttribute('aria-labelledby', `tab-${S.tab}`);
     $('filter-wrap').hidden = S.tab !== 'files';
-    const scroll = panel.scrollTop;
 
     if (S.tab === 'comments') {
       if (!S.threads.length) {
-        panel.replaceChildren(h('p', { class: 'empty' }, 'No comments yet. Click a line number in the diff to start one.'));
+        fillPanel(h('p', { class: 'empty' }, 'No comments yet. Click a line number in the diff to start one.'));
         return;
       }
-      panel.replaceChildren(
+      fillPanel(
         h('ul', { class: 'clist' },
           sortedThreads().map((t) => {
             const first = t.comments[0];
@@ -1139,7 +1214,7 @@
             const replies = t.comments.length - 1;
             const meta = [where, replies ? plural(replies, 'reply', 'replies') : '', t.resolved ? 'resolved' : ''];
             return h('li', { class: t.resolved ? 'resolved' : '' },
-              h('button', { type: 'button', onclick: () => goThread(t) },
+              h('button', { type: 'button', dataset: { key: t.id }, onclick: () => goThread(t) },
                 h('span', { class: 'at' }, meta.filter(Boolean).join(' · ')),
                 h('span', { class: 'snippet' }, `${first.author === 'agent' ? 'Agent' : 'You'}: ${first.body}`),
               ),
@@ -1153,7 +1228,7 @@
     const query = S.filter.trim().toLowerCase();
     if (query) {
       const hits = S.files.filter((f) => f.path.toLowerCase().includes(query));
-      panel.replaceChildren(
+      fillPanel(
         hits.length
           ? h('ul', { class: 'tree' }, hits.map((f) => leaf(f, f.path)))
           : h('p', { class: 'empty' }, `No changed file matches "${S.filter.trim()}".`),
@@ -1172,8 +1247,7 @@
     }
     const tree = treeList(root, '');
     tree.className = 'tree';
-    panel.replaceChildren(tree);
-    panel.scrollTop = scroll;
+    fillPanel(tree);
   }
 
   function updateTop() {
@@ -1271,6 +1345,8 @@
     }
   }
 
+  const setTitle = (state) => (document.title = [state, S.model.repo, 'difficode'].filter(Boolean).join(' · '));
+
   let ticker = 0;
   let deadline = 0;
   let fuse = null;
@@ -1318,9 +1394,12 @@
     S.markdown = state.markdown || '';
     $('app').inert = true;
     $('outbox').hidden = false;
+    setTitle('Review submitted');
     $('outbox-title').textContent = 'Review submitted';
     outboxReview();
-    const undoButton = h('button', { class: 'btn primary', type: 'button', onclick: undo }, 'Undo');
+    // Read once with the button. As a live region the countdown would be read out all the time.
+    $('outbox-lead').setAttribute('aria-live', 'off');
+    const undoButton = h('button', { class: 'btn primary', type: 'button', 'aria-describedby': 'outbox-lead', onclick: undo }, 'Undo');
     outboxActions(
       undoButton,
       // The demo is a page of the website, so it stays open.
@@ -1352,6 +1431,7 @@
     clearInterval(ticker);
     if (fuse) fuse.cancel();
     S.phase = 'review';
+    setTitle();
     $('outbox').hidden = true;
     $('app').inert = false;
     banner(message || '');
@@ -1414,6 +1494,9 @@
     S.phase = 'sent';
     $('fuse').hidden = true;
     $('outbox-title').textContent = confirmed ? 'Review sent' : 'Delivery not confirmed';
+    setTitle($('outbox-title').textContent);
+    $('outbox-title').setAttribute('aria-describedby', 'outbox-lead');
+    $('outbox-lead').setAttribute('aria-live', 'polite');
     $('outbox-lead').textContent = api.demo
       ? 'This is the demo with sample data, so nothing left this page.'
       : confirmed
@@ -1434,6 +1517,11 @@
     } catch (_) {
       button.textContent = 'Copying is blocked in this browser';
     }
+    $('outbox-said').textContent = button.textContent;
+    setTimeout(() => {
+      button.textContent = 'Copy Markdown';
+      $('outbox-said').textContent = '';
+    }, 2000);
   });
   $('finish-cancel').addEventListener('click', () => finishDialog.close());
   $('finish-form').addEventListener('submit', (e) => {
@@ -1457,27 +1545,36 @@
     }
   });
   $('help-open').addEventListener('click', () => $('help-dialog').showModal());
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    // Safari: a press on the backdrop reaches the dialog itself, outside its box.
+    $('help-dialog').addEventListener('pointerdown', (e) => {
+      const box = e.currentTarget.getBoundingClientRect();
+      if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) e.currentTarget.close();
+    });
+  }
   $('view-unified').addEventListener('click', () => setView('unified'));
   $('view-split').addEventListener('click', () => setView('split'));
   $('theme').addEventListener('click', () => {
     window.DifficodeTheme.toggle();
     updateTop();
   });
-  $('tab-files').addEventListener('click', () => {
-    S.tab = 'files';
-    renderSide();
-  });
-  $('tab-comments').addEventListener('click', () => {
-    S.tab = 'comments';
-    renderSide();
+  $('tab-files').addEventListener('click', () => setTab('files'));
+  $('tab-comments').addEventListener('click', () => setTab('comments'));
+  $('tabs').addEventListener('keydown', (e) => {
+    // With two tabs, an arrow in either direction leads to the other one.
+    const name = { Home: 'files', End: 'comments', ArrowLeft: 0, ArrowRight: 0 }[e.key];
+    if (name === undefined) return;
+    e.preventDefault();
+    setTab(name || (S.tab === 'files' ? 'comments' : 'files'));
+    $(`tab-${S.tab}`).focus();
   });
   $('filter').addEventListener('input', (e) => {
     S.filter = e.currentTarget.value;
     renderSide();
   });
-  $('side-toggle').addEventListener('click', (e) => {
-    const open = $('app').classList.toggle('side-open');
-    e.currentTarget.setAttribute('aria-expanded', String(open));
+  $('side-toggle').addEventListener('click', () => setList(!listOpen()));
+  main.addEventListener('pointerdown', () => {
+    if (listOpen()) setList(false);
   });
   for (const el of document.querySelectorAll('#mod-key, kbd.mod')) el.textContent = MOD;
 
@@ -1489,6 +1586,7 @@
   let threadCursor = null;
 
   document.addEventListener('keydown', (e) => {
+    if (composing(e)) return;
     if (S.phase === 'submitted') {
       if (e.key.toLowerCase() === 'z' && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
@@ -1497,6 +1595,12 @@
       return;
     }
     if (S.phase !== 'review' || !S.model || document.querySelector('dialog[open]')) return;
+    // The first Escape in a filled search field empties it.
+    if (e.key === 'Escape' && listOpen() && !e.target.value) {
+      setList(false);
+      $('side-toggle').focus();
+      return;
+    }
     const typing = e.target.closest('input, textarea, select, [contenteditable]');
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !typing) {
       e.preventDefault();
@@ -1536,20 +1640,15 @@
         updateTop();
         break;
       case '/':
-        S.tab = 'files';
-        renderSide();
-        $('app').classList.add('side-open');
+        setTab('files');
+        if (listOverDiff()) setList(true);
         $('filter').focus();
         break;
       case '?':
         $('help-dialog').showModal();
         break;
       case 'Escape':
-        if (S.composer) {
-          const path = S.composer.path;
-          S.composer = null;
-          rerender(path);
-        }
+        if (S.composer) closeComposer();
         return;
       default:
         return;
@@ -1561,12 +1660,19 @@
 
   function fatal(title, text) {
     main.replaceChildren(h('div', { class: 'state' }, h('h1', {}, title), h('p', {}, text)));
+    $('app').classList.remove('loading');
   }
+
+  /** The typefaces come from this machine, so the page waits for them a moment instead of changing its text later. */
+  const typefaces = Promise.race([
+    Promise.all(['14px "Google Sans Flex"', '14px "JetBrains Mono"'].map((font) => document.fonts.load(font))).catch(() => {}),
+    new Promise((resolve) => setTimeout(resolve, 300)),
+  ]);
 
   async function start() {
     let data;
     try {
-      data = await api.load();
+      [data] = await Promise.all([api.load(), typefaces]);
     } catch (err) {
       if (err.status === 401) {
         fatal('Open the link from your terminal', 'This tab has no access to the review. difficode prints a link when it starts: open that one.');
@@ -1600,7 +1706,7 @@
     }
 
     const model = data.model;
-    document.title = `${model.repo} · difficode`;
+    setTitle();
     $('where').replaceChildren(
       h('b', {}, model.repo),
       h('span', { class: 'unseen' }, ' on '),
@@ -1615,6 +1721,7 @@
     renderSide();
     updateTop();
     if (S.current && S.current.idx > 0) go(S.current);
+    $('app').classList.remove('loading');
 
     if (data.phase === 'submitted') enterOutbox(data);
     else if (data.phase === 'sent') {

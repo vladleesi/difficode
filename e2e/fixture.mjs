@@ -1,7 +1,7 @@
 // A repository under review by the real command, opened in the real page.
 import { expect, test as base } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,18 +12,35 @@ const lines = (change = {}) => Array.from({ length: 60 }, (_, i) => change[i + 1
 export const test = base.extend({
   /** How long a submitted review can be taken back. */
   undoSeconds: ['10', { option: true }],
+  /** Adds a folder and a file of every other kind: renamed, deleted, binary, long. */
+  everyKind: [false, { option: true }],
   /** A repository with two changed files, reviewed by a running `difficode`. */
-  review: async ({ page, undoSeconds }, use) => {
+  review: async ({ page, undoSeconds, everyKind }, use) => {
     const tmp = await mkdtemp(path.join(os.tmpdir(), 'difficode-e2e-'));
     const repo = path.join(tmp, 'shop');
     const git = (...args) =>
       execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: repo });
     execFileSync('git', ['init', '-q', '-b', 'main', repo]);
     await writeFile(path.join(repo, 'app.js'), lines());
+    const src = path.join(repo, 'src', 'lib');
+    if (everyKind) {
+      await mkdir(src, { recursive: true });
+      await writeFile(path.join(src, 'long.js'), Array.from({ length: 200 }, (_, i) => `step(${i + 1});`).join('\n') + '\n');
+      await writeFile(path.join(src, 'before.js'), lines());
+      await writeFile(path.join(src, 'gone.js'), 'export const gone = true;\n');
+      await writeFile(path.join(repo, 'logo.bin'), Buffer.from([0, 1, 2, 3]));
+    }
     git('add', '-A');
     git('commit', '-q', '-m', 'base');
     await writeFile(path.join(repo, 'app.js'), lines({ 30: 'const total = sum(30);', 31: 'const tax = total * 0.2; // see "rates"' }));
     await writeFile(path.join(repo, 'new.js'), 'export const added = true;\n');
+    if (everyKind) {
+      await writeFile(path.join(src, 'long.js'), Array.from({ length: 200 }, (_, i) => (i === 149 ? 'step(0);' : `step(${i + 1});`)).join('\n') + '\n');
+      await rename(path.join(src, 'before.js'), path.join(src, 'after.js'));
+      await rm(path.join(src, 'gone.js'));
+      await writeFile(path.join(repo, 'logo.bin'), Buffer.from([0, 1, 2, 4]));
+      git('add', '-A');
+    }
     const notes = path.join(tmp, 'notes.json');
     await writeFile(notes, JSON.stringify([{ path: 'app.js', line: 31, body: 'Is 20% right?' }]));
 
@@ -38,14 +55,15 @@ export const test = base.extend({
     const done = new Promise((resolve) => child.on('close', (code) => resolve({ code, ...run })));
     await expect.poll(() => run.stderr, { timeout: 15_000 }).toContain('/open/');
     await page.goto(/http:\S+/.exec(run.stderr)[0]);
-    await expect(page.locator('.file')).toHaveCount(2);
+    await expect(page.locator('.file')).toHaveCount(everyKind ? 6 : 2);
     // A tab with a history cannot close itself, so the tests can look at it after sending.
     await page.evaluate(() => history.pushState(null, '', '/'));
 
-    await use({ done });
+    const expected = [];
+    await use({ done, expectError: (pattern) => expected.push(pattern) });
 
     // Taken before the server stops: a draft save still on its way would fail after that.
-    const logged = [...errors];
+    const logged = errors.filter((text) => !expected.some((pattern) => pattern.test(text)));
     child.kill();
     await done;
     await rm(tmp, { recursive: true, force: true, maxRetries: 10 });

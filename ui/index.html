@@ -6,6 +6,8 @@
     <meta name="color-scheme" content="light dark">
     <title>difficode</title>
     <link rel="icon" href="mark.svg" type="image/svg+xml">
+    <link rel="preload" href="fonts/google-sans-flex-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="fonts/jetbrains-mono-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="fonts.css">
     <link rel="stylesheet" href="app.css">
     <script src="theme.js"></script>
@@ -14,7 +16,7 @@
   </head>
   <body>
     <a class="skip" href="#files">Skip to the diff</a>
-    <div class="app" id="app">
+    <div class="app loading" id="app">
       <header class="top">
         <button class="btn icon" id="side-toggle" type="button" aria-label="Show file list" aria-expanded="false">
           <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>
@@ -50,9 +52,9 @@
 
       <div class="work">
         <nav class="side" id="side" aria-label="Changed files and comments">
-          <div class="tabs" role="tablist">
-            <button type="button" role="tab" id="tab-files" aria-controls="panel" aria-selected="true">Files<small id="count-files"></small></button>
-            <button type="button" role="tab" id="tab-comments" aria-controls="panel" aria-selected="false">Comments<small id="count-comments"></small></button>
+          <div class="tabs" id="tabs" role="tablist" aria-label="Files and comments">
+            <button type="button" role="tab" id="tab-files" aria-selected="true">Files<small id="count-files"></small></button>
+            <button type="button" role="tab" id="tab-comments" aria-selected="false" tabindex="-1">Comments<small id="count-comments"></small></button>
           </div>
           <div class="filter" id="filter-wrap">
             <input id="filter" type="search" placeholder="Filter files" aria-label="Filter files" autocomplete="off" spellcheck="false">
@@ -89,7 +91,7 @@
       </form>
     </dialog>
 
-    <dialog id="help-dialog" aria-labelledby="help-title">
+    <dialog id="help-dialog" closedby="any" aria-labelledby="help-title">
       <h2 id="help-title">Keyboard shortcuts</h2>
       <dl>
         <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Next and previous file</dd>
@@ -111,7 +113,7 @@
       <div class="fuse" id="fuse"></div>
       <div class="outbox-in">
         <h1 id="outbox-title" tabindex="-1"></h1>
-        <p class="lead" id="outbox-lead" aria-live="polite"></p>
+        <p class="lead" id="outbox-lead"></p>
         <div class="actions" id="outbox-actions"></div>
         <div class="sent-review">
           <header>
@@ -124,6 +126,7 @@
           <div id="outbox-summary"></div>
           <ul id="outbox-list"></ul>
         </div>
+        <p class="unseen" id="outbox-said" role="status"></p>
       </div>
     </section>
 

@@ -1,7 +1,7 @@
 // Drives the real command and the real page together, the way a reviewer uses them.
 import { expect, test } from './fixture.mjs';
 
-const file = (page, name) => page.locator(`.file[aria-label="${name}"]`);
+const file = (page, name) => page.locator(`.file[data-path="${name}"]`);
 const newLine = (page, n) => file(page, 'app.js').locator('td.num.add').getByRole('button', { name: `Comment on line ${n}`, exact: true });
 
 test('comment, reply, view, undo and send', async ({ page, review }) => {

@@ -7,6 +7,15 @@ Versions follow [Semantic Versioning](https://semver.org).
 - The "Viewed" checkbox is larger and softer, turns yellow like the progress bar, and draws its tick.
   With reduced motion it changes at once.
 - The top bar shows the branch and what is compared in one clear line, and shortens long names.
+- Text no longer jumps when a page is opened or refreshed, on the review page and on the landing page.
+- The keyboard stays in place when a folder, hidden lines or a comment box opens or closes. The two lists on the left
+  work as tabs with the arrow keys.
+- `j` and a click in the file list keep the chosen file when it is a short one at the end, so `v` marks the right file.
+- In a narrow window the file list closes with Escape, with a click on the diff, and after choosing a comment.
+- Escape that ends a word in a Japanese, Chinese or Korean input method no longer closes the comment box.
+- Screen readers get headings for files, a name for every checkbox, and the countdown once. High contrast mode shows
+  what is chosen, and on touch screens Edit and Delete are always visible.
+- The review page forbids turning text into HTML (Trusted Types).
 - The landing page answers common questions, and links to it show a preview picture.
 
 ## 0.2.0

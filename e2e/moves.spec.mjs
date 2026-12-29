@@ -1,0 +1,72 @@
+// Nothing on either page may move once it is shown: not when the typefaces arrive, not on a refresh.
+import { serveSite } from '../scripts/serve-site.mjs';
+import { expect, test } from './fixture.mjs';
+
+/** Loads the page again with the typefaces held back for a while, and says what moved once they were there. */
+async function movesWithFonts(page, selectors, wait) {
+  await page.route(/\.woff2$/, async (route) => {
+    await new Promise((go) => setTimeout(go, wait));
+    await route.continue();
+  });
+  const fonts = Promise.all(['google-sans', 'jetbrains'].map((name) => page.waitForResponse((res) => res.url().includes(`${name}`) && res.url().includes('latin-wght'))));
+  await page.reload({ waitUntil: 'commit' });
+  await expect(page.locator(selectors[0])).toBeVisible();
+  const boxes = () =>
+    page.evaluate((list) => list.map((s) => document.querySelector(s).getBoundingClientRect()).map(({ x, y, width, height }) => ({ x, y, width, height })), selectors);
+  const before = await boxes();
+  await fonts;
+  await page.waitForTimeout(400);
+  const after = await boxes();
+  return selectors.flatMap((name, i) => Object.keys(before[i]).filter((k) => Math.abs(before[i][k] - after[i][k]) > 0.5).map((k) => `${name} ${k}: ${before[i][k]} to ${after[i][k]}`));
+}
+
+/** What the browser itself counted as moved since the page was opened. Only Chromium and Firefox can say. */
+const watchShifts = () => {
+  window.shifts = [];
+  if (!PerformanceObserver.supportedEntryTypes.includes('layout-shift')) return;
+  new PerformanceObserver((list) => {
+    for (const e of list.getEntries()) window.shifts.push(...e.sources.map((s) => s.node?.id || s.node?.className || s.node?.nodeName));
+  }).observe({ type: 'layout-shift', buffered: true });
+};
+
+test('the review page stays still when the typefaces arrive', async ({ page, review }) => {
+  void review;
+  expect(await movesWithFonts(page, ['#finish', '#where .compare', '.seg', '#tab-comments', '.leaf .name', '.file-head .stat', 'td.code', '.thread', '.file:last-child'], 150)).toEqual([]);
+});
+
+test('the review page stays still on a refresh', async ({ page, review }) => {
+  void review;
+  await page.addInitScript(watchShifts);
+  for (let i = 0; i < 3; i++) {
+    await page.reload();
+    await expect(page.locator('.file')).toHaveCount(2);
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => window.shifts)).toEqual([]);
+  }
+});
+
+test('the landing page stays still when the typefaces arrive, and on a refresh', async ({ page }) => {
+  const server = await serveSite();
+  try {
+    await page.addInitScript(watchShifts);
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.reload();
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => window.shifts)).toEqual([]);
+    expect(await movesWithFonts(page, ['h1', '.lead', 'nav a:last-child', '#install-command', '.player', '#agent-text', 'footer'], 1000)).toEqual([]);
+    // Without a delay the page gets its own typefaces, not the stand-ins.
+    await page.unroute(/\.woff2$/);
+    await page.reload();
+    const width = () => page.locator('h1').evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getBoundingClientRect().width;
+    });
+    const shown = await width();
+    await page.addStyleTag({ content: 'h1 { font-family: "Google Sans Flex" !important }' });
+    expect(await width()).toBe(shown);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
