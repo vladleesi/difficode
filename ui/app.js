@@ -1308,7 +1308,9 @@
     const undoButton = h('button', { class: 'btn primary', type: 'button', onclick: undo }, 'Undo');
     outboxActions(
       undoButton,
-      h('button', { class: 'btn', type: 'button', onclick: sendNow }, 'Send now'),
+      h('button', { class: 'btn', type: 'button', onclick: () => sendNow() }, 'Send now'),
+      // The demo is a page of the website, so it stays open.
+      api.demo ? null : h('button', { class: 'btn', type: 'button', onclick: () => sendNow({ close: true }) }, 'Send now and close tab'),
       h('span', { class: 'hint' }, h('kbd', {}, MOD), ' ', h('kbd', {}, 'Z'), ' undoes'),
     );
     deadline = performance.now() + state.msLeft;
@@ -1353,17 +1355,27 @@
     }
   }
 
-  async function sendNow() {
+  async function sendNow({ close = false } = {}) {
     if (S.phase !== 'submitted') return;
     clearInterval(ticker);
     try {
       const state = await api.send();
-      if (state.phase === 'sent') showSent(true);
-      else leaveOutbox(state.error || 'The review was not sent.');
+      if (state.phase === 'sent') {
+        showSent(true);
+        if (close) closeTab();
+      } else leaveOutbox(state.error || 'The review was not sent.');
     } catch (err) {
       if (err.offline) showSent(false);
       else leaveOutbox(err.message);
     }
+  }
+
+  /** Browsers refuse this when the tab has been used for other pages before. */
+  function closeTab() {
+    window.close();
+    setTimeout(() => {
+      $('outbox-lead').textContent = "The review is in your agent's terminal. Your browser kept this tab open, so close it yourself.";
+    }, 300);
   }
 
   async function confirmSent(attempt) {

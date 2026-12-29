@@ -1,53 +1,5 @@
 // Drives the real command and the real page together, the way a reviewer uses them.
-import { expect, test as base } from '@playwright/test';
-import { execFileSync, spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const BIN = fileURLToPath(new URL('../bin/difficode.mjs', import.meta.url));
-const lines = (change = {}) => Array.from({ length: 60 }, (_, i) => change[i + 1] ?? `const n${i + 1} = ${i + 1};`).join('\n') + '\n';
-
-const test = base.extend({
-  /** A repository with two changed files, reviewed by a running `difficode`. */
-  review: async ({ page }, use) => {
-    const tmp = await mkdtemp(path.join(os.tmpdir(), 'difficode-e2e-'));
-    const repo = path.join(tmp, 'shop');
-    const git = (...args) =>
-      execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: repo });
-    execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-    await writeFile(path.join(repo, 'app.js'), lines());
-    git('add', '-A');
-    git('commit', '-q', '-m', 'base');
-    await writeFile(path.join(repo, 'app.js'), lines({ 30: 'const total = sum(30);', 31: 'const tax = total * 0.2;' }));
-    await writeFile(path.join(repo, 'new.js'), 'export const added = true;\n');
-    const notes = path.join(tmp, 'notes.json');
-    await writeFile(notes, JSON.stringify([{ path: 'app.js', line: 31, body: 'Is 20% right?' }]));
-
-    const errors = [];
-    page.on('pageerror', (err) => errors.push(err.message));
-    page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
-
-    const child = spawn(process.execPath, [BIN, '--port', '0', '--summary', 'Adds tax.', '--notes', notes], { cwd: repo });
-    const run = { stdout: '', stderr: '' };
-    child.stdout.setEncoding('utf8').on('data', (s) => (run.stdout += s));
-    child.stderr.setEncoding('utf8').on('data', (s) => (run.stderr += s));
-    const done = new Promise((resolve) => child.on('close', (code) => resolve({ code, ...run })));
-    await expect.poll(() => run.stderr, { timeout: 15_000 }).toContain('/open/');
-    await page.goto(/http:\S+/.exec(run.stderr)[0]);
-    await expect(page.locator('.file')).toHaveCount(2);
-
-    await use({ done });
-
-    // Taken before the server stops: a draft save still on its way would fail after that.
-    const logged = [...errors];
-    child.kill();
-    await done;
-    await rm(tmp, { recursive: true, force: true, maxRetries: 10 });
-    expect(logged, 'the page logged no errors').toEqual([]);
-  },
-});
+import { expect, test } from './fixture.mjs';
 
 const file = (page, name) => page.locator(`.file[aria-label="${name}"]`);
 const newLine = (page, n) => file(page, 'app.js').locator('td.num.add').getByRole('button', { name: `Comment on line ${n}`, exact: true });
@@ -92,7 +44,7 @@ test('comment, reply, view, undo and send', async ({ page, review }) => {
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(page.locator('#outbox')).toBeHidden();
   await finish('Extract the rate.');
-  await page.getByRole('button', { name: 'Send now' }).click();
+  await page.getByRole('button', { name: 'Send now', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Sent to agent' })).toBeVisible();
 
   const { code, stdout } = await review.done;
@@ -116,6 +68,31 @@ test('hidden lines open, and layout and theme are remembered', async ({ page, re
   await page.reload();
   await expect(file(page, 'app.js').locator('table.split')).toBeVisible();
   expect(await theme()).not.toBe(before);
+});
+
+test('send now and close tab delivers the review, then closes the tab', async ({ page, review }) => {
+  // Browsers only let a page close a tab that was opened with it, as a link in a terminal does.
+  const opened = page.context().waitForEvent('page');
+  await page.evaluate(() => void window.open('/', '_blank', 'noopener'));
+  const tab = await opened;
+  await tab.locator('#finish').click();
+  await tab.getByRole('button', { name: 'Submit review' }).click();
+  const closed = tab.waitForEvent('close');
+  await tab.getByRole('button', { name: 'Send now and close tab' }).click();
+  await closed;
+  const { code, stdout } = await review.done;
+  expect(code).toBe(0);
+  expect(stdout).toContain('# Code review');
+});
+
+test('a tab the browser keeps open says that the review was sent', async ({ page, review }) => {
+  await page.evaluate(() => history.pushState(null, '', '/'));
+  await page.locator('#finish').click();
+  await page.getByRole('button', { name: 'Submit review' }).click();
+  await page.getByRole('button', { name: 'Send now and close tab' }).click();
+  await expect(page.getByText('Your browser kept this tab open')).toBeVisible();
+  await expect(page.getByText('Sent to agent')).toBeVisible();
+  expect((await review.done).stdout).toContain('# Code review');
 });
 
 test('keyboard shortcuts work, and deleting takes a second click', async ({ page, review }) => {
@@ -152,12 +129,4 @@ test('a comment box opened near the bottom of the window is fully visible', asyn
   await page.keyboard.type('Visible.');
   await page.keyboard.press('Escape');
   await expect(page.locator('.composer')).toHaveCount(0);
-});
-
-base('the landing page shows the install command and switches theme', async ({ page }) => {
-  await page.goto(new URL('../site/index.html', import.meta.url).href);
-  await expect(page.locator('#install-command')).toHaveText('npm install -g github:vladleesi/difficode');
-  const before = await page.locator('html').getAttribute('data-theme');
-  await page.getByRole('button', { name: /Switch to/ }).click();
-  await expect(page.locator('html')).not.toHaveAttribute('data-theme', before);
 });
