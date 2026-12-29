@@ -20,7 +20,7 @@ export const test = base.extend({
     await writeFile(path.join(repo, 'app.js'), lines());
     git('add', '-A');
     git('commit', '-q', '-m', 'base');
-    await writeFile(path.join(repo, 'app.js'), lines({ 30: 'const total = sum(30);', 31: 'const tax = total * 0.2;' }));
+    await writeFile(path.join(repo, 'app.js'), lines({ 30: 'const total = sum(30);', 31: 'const tax = total * 0.2; // see "rates"' }));
     await writeFile(path.join(repo, 'new.js'), 'export const added = true;\n');
     const notes = path.join(tmp, 'notes.json');
     await writeFile(notes, JSON.stringify([{ path: 'app.js', line: 31, body: 'Is 20% right?' }]));

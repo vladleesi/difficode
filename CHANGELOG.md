@@ -11,7 +11,7 @@ Versions follow [Semantic Versioning](https://semver.org).
 - "Send now and close tab" sends the review without the 10-second wait and closes the tab.
 - Undo no longer reports success when the review is already on its way to the agent.
 - A comment box opened near the bottom of the window scrolls into view.
-- Line numbers and small labels are easier to read in both themes. The page fits a phone screen,
+- Line numbers, code comments, changed words and small labels are easier to read in both themes. The page fits a phone screen,
   and code lines are tall enough to tap there.
 - Licensed under MIT.
 - Each release has a package to install a fixed version from.

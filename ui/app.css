@@ -31,7 +31,7 @@
   --k: #8a2c7a;
   --s: #0b6e66;
   --n: #9a4a00;
-  --c: #7a8276;
+  --c: #626a5e;
   --t: #6b5600;
   --sans: "Google Sans Flex", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -65,7 +65,7 @@
   --k: #e3a6d8;
   --s: #7fd6c8;
   --n: #f2b27a;
-  --c: #7e877a;
+  --c: #98a194;
   --t: #e6cf7a;
 }
 
@@ -755,6 +755,10 @@ td.add .x {
 td.del .x {
   background: var(--del-strong);
   border-radius: 2px;
+}
+td.add .x,
+td.del .x {
+  color: inherit; /* syntax colours are too faint on the strong tint */
 }
 td.marked {
   box-shadow: inset 4px 0 0 var(--mark);
