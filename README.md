@@ -7,7 +7,7 @@
 difficode opens the change in your browser. Comment on the lines, press send, and your agent
 gets the review in its terminal and starts fixing.
 
-![Replying to the agent's note, commenting on a line, marking the file as viewed and sending the review](docs/review.gif)
+![In a terminal, the agent reports what it changed and gives a link. The change is reviewed in the browser and sent. Back in the terminal, the agent prints the review and fixes the open thread.](docs/review.gif)
 
 ## Install
 
@@ -47,22 +47,12 @@ Then run `difficode wait`. If it exits with code 3, run it again. Act on the rev
 "comments only" means answer the questions before changing code.
 ```
 
-What comes back is plain Markdown, with the code next to every comment:
+Using [agent-guidelines](https://github.com/vladleesi/agent-guidelines) 4.14 or newer? It is
+already in there.
 
-````md
-# Code review: changes requested
-
-### 1. `src/BacklogEntry.kt` line 10
-
-```diff
-+fun BacklogRow.toEntry() = BacklogEntry(gameId, Status.fromKey(status), addedAt, finishedAt)
-```
-
-- **Reviewer:** Use named arguments here.
-````
-
-Your agent can explain itself with `--summary` and `--notes`, or read JSON with `--format json`.
-`difficode --help` has the rest.
+The review comes back as Markdown, with the code next to every comment, or as JSON with
+`--format json`. Your agent can explain itself too: `--summary` adds a text above the diff and
+`--notes` puts questions on single lines. `difficode --help` has the rest.
 
 ## It stays on your machine
 
