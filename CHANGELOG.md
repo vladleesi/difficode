@@ -8,6 +8,7 @@ Versions follow [Semantic Versioning](https://semver.org).
   console window opens, and saving a review no longer fails while `difficode wait` reads it.
 - Works in Safari and Firefox. In Safari, line numbers stay out of copied code, and "Delete for
   good?" goes back to "Delete" when you click elsewhere.
+- Undo no longer reports success when the review is already on its way to the agent.
 - A comment box opened near the bottom of the window scrolls into view.
 - Licensed under MIT.
 - Each release has a package to install a fixed version from.
