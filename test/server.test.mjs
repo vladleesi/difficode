@@ -31,8 +31,8 @@ before(async () => {
 });
 after(() => rm(dir, { recursive: true, force: true }));
 
-async function start(name, undoSeconds) {
-  const store = openStore(path.join(dir, name));
+async function start(name, undoSeconds, wrapStore = (store) => store) {
+  const store = wrapStore(openStore(path.join(dir, name)));
   const server = await startServer({
     model,
     readNewSide: async (p) => (p === 'a.kt' ? ['one', 'two'] : null),
@@ -154,4 +154,39 @@ test('send now skips the rest of the undo window', async () => {
   assert.equal(state.phase, 'sent');
   assert.equal((await server.sent).result.verdict, 'changes');
   await server.closed;
+});
+
+test('undo is refused while the review is being delivered', async () => {
+  let release;
+  let reached;
+  const released = new Promise((resolve) => (release = resolve));
+  const writing = new Promise((resolve) => (reached = resolve));
+  let writes = 0;
+  const { server, request } = await start('race', 60, (store) => ({
+    ...store,
+    async write(name, content) {
+      if (name === 'review.json') {
+        writes++;
+        reached();
+        await released;
+      }
+      return store.write(name, content);
+    },
+  }));
+  try {
+    await request('POST', '/api/submit', review);
+    const sending = request('POST', '/api/send', {});
+    await writing;
+    const undo = await request('POST', '/api/undo', {});
+    const again = request('POST', '/api/send', {});
+    release();
+
+    assert.equal(undo.status, 409, 'the page must not say "undone" for a review the agent receives');
+    assert.equal((await (await sending).json()).phase, 'sent');
+    assert.equal((await (await again).json()).phase, 'sent');
+    assert.equal(writes, 1, 'a second send joins the delivery instead of starting another');
+  } finally {
+    server.close();
+    await server.closed;
+  }
 });

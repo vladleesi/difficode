@@ -101,6 +101,7 @@ export async function startServer({ model, readNewSide, agent, store, uiDir, por
   let pending = null;
   let sendAt = 0;
   let sendTimer = null;
+  let delivery = null; // the running delivery, from the first write until it succeeds or fails
   let lingerTimer = null;
   let lastError = '';
   let resolveSent;
@@ -123,8 +124,14 @@ export async function startServer({ model, readNewSide, agent, store, uiDir, por
     return body;
   }
 
+  /** Delivers the submitted review once. A call during a delivery waits for that one. */
   async function finalize() {
     if (phase !== 'submitted') return;
+    delivery ??= deliver().finally(() => (delivery = null));
+    await delivery;
+  }
+
+  async function deliver() {
     clearTimeout(sendTimer);
     try {
       await store.write('review.json', pending.result);
@@ -231,7 +238,7 @@ export async function startServer({ model, readNewSide, agent, store, uiDir, por
       }
       case 'POST /api/undo': {
         await readBody(req);
-        if (phase !== 'submitted') throw new HttpError(409, 'The review was already sent to the agent.');
+        if (phase !== 'submitted' || delivery) throw new HttpError(409, 'The review was already sent to the agent.');
         clearTimeout(sendTimer);
         phase = 'open';
         return send(res, 200, status());
