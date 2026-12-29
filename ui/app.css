@@ -621,6 +621,7 @@ main:focus {
   padding: 0 10px;
   border-radius: 8px;
   cursor: pointer;
+  -webkit-user-select: none; /* Safari */
   user-select: none;
 }
 .viewed:hover {
@@ -668,6 +669,7 @@ td {
 td.num {
   color: var(--faint);
   text-align: end;
+  -webkit-user-select: none; /* Safari */
   user-select: none;
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
@@ -719,6 +721,7 @@ td.code::before {
   position: absolute;
   inset-inline-start: 6px;
   color: var(--soft);
+  -webkit-user-select: none; /* Safari */
   user-select: none;
 }
 td.add {
@@ -767,6 +770,7 @@ table.split td.code.left {
   color: var(--faint);
   font-family: var(--sans);
   font-size: 11.5px;
+  -webkit-user-select: none; /* Safari */
   user-select: none;
 }
 .k {

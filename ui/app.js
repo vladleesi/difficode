@@ -350,7 +350,12 @@
     if (S.focus) {
       const el = document.querySelector(S.focus);
       S.focus = null;
-      if (el) el.focus({ preventScroll: true });
+      if (el) {
+        el.focus({ preventScroll: true });
+        // A comment on a line near the bottom would otherwise open below the fold.
+        const box = el.closest('.composer');
+        if (box) box.scrollIntoView({ block: 'nearest' });
+      }
     }
   }
 
@@ -376,6 +381,8 @@
             // Two clicks: the first one arms the button, so a slip does not lose a comment.
             if (e.currentTarget.dataset.armed) return removeComment(t, c);
             e.currentTarget.dataset.armed = '1';
+            // Safari does not focus a clicked button, and without focus there is no blur to disarm it.
+            e.currentTarget.focus();
             e.currentTarget.textContent = 'Delete for good?';
           },
           onblur: (e) => {

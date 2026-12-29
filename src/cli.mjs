@@ -179,6 +179,7 @@ async function review(argv, values, positionals) {
     const child = spawn(process.execPath, [ENTRY, ...args, `--child=${nonce}`], {
       cwd: process.cwd(),
       detached: true,
+      windowsHide: true,
       stdio: ['ignore', out, out],
     });
     child.unref();

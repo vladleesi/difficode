@@ -13,7 +13,7 @@ let tmp;
 before(async () => {
   tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'difficode-cli-')));
 });
-after(() => rm(tmp, { recursive: true, force: true }));
+after(() => rm(tmp, { recursive: true, force: true, maxRetries: 10 }));
 
 /** A repository with one commit; `changed` adds an uncommitted edit on line 2 of a.txt. */
 async function makeRepo(name, { changed = true } = {}) {
