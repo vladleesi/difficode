@@ -50,7 +50,7 @@ async function main(checkOnly) {
 
   const [{ filename }] = JSON.parse(run('npm', 'pack', '--json'));
   const commit = run('git', 'rev-parse', 'HEAD');
-  console.log(run('gh', 'release', 'create', `v${version}`, filename, '--target', commit, '--title', `v${version}`, '--notes', notes));
+  console.log(run('gh', 'release', 'create', `v${version}`, filename, '--target', commit, '--title', version, '--notes', notes));
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

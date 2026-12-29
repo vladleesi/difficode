@@ -60,7 +60,7 @@ test('the script publishes a new version once, with its package and notes', { sk
 
     assert.equal((await release('v0.0.1')).stdout, 'https://example.com/release\n');
     const args = (await readFile(calls, 'utf8')).split('\n');
-    assert.deepEqual(args.slice(0, 9), ['release', 'create', `v${version}`, 'difficode.tgz', '--target', 'c0ffee', '--title', `v${version}`, '--notes']);
+    assert.deepEqual(args.slice(0, 9), ['release', 'create', `v${version}`, 'difficode.tgz', '--target', 'c0ffee', '--title', version, '--notes']);
   } finally {
     await rm(bin, { recursive: true, force: true });
   }
