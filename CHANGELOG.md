@@ -2,6 +2,12 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.2.1
+
+- The "Viewed" checkbox is larger and softer, turns yellow like the progress bar, and draws its tick.
+  With reduced motion it changes at once.
+- The landing page answers common questions, and links to it show a preview picture.
+
 ## 0.2.0
 
 - Works on Windows. In PowerShell, `difficode --detach` returns once it has printed the link, no

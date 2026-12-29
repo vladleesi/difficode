@@ -2,12 +2,13 @@
 
 # difficode
 
-[![CI](https://img.shields.io/github/actions/workflow/status/vladleesi/difficode/ci.yml?branch=main&style=for-the-badge&label=checks)](https://github.com/vladleesi/difficode/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/vladleesi/difficode?style=for-the-badge&color=ffd633)](https://github.com/vladleesi/difficode/releases/latest) [![MIT](https://img.shields.io/github/license/vladleesi/difficode?style=for-the-badge&color=171a16)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/vladleesi/difficode/ci.yml?branch=main&style=for-the-badge&label=checks)](https://github.com/vladleesi/difficode/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/vladleesi/difficode?style=for-the-badge&color=ffd633)](https://github.com/vladleesi/difficode/releases/latest) [![MIT](https://img.shields.io/github/license/vladleesi/difficode?style=for-the-badge&color=d1382c)](LICENSE)
 
 **Your agent changed eight files. Read them like a pull request, before there is one.**
 
 difficode opens the change in your browser. Comment on the lines, press send, and your agent
-gets the review in its terminal and starts fixing.
+gets the review in its terminal and starts fixing. See it on
+[vladleesi.dev/difficode](https://vladleesi.dev/difficode/).
 
 ![In a terminal, Claude Code reports what it changed and gives a link. The change is reviewed in the browser and sent. Back in the terminal, Claude reads the review and fixes both threads.](docs/review.webp)
 
