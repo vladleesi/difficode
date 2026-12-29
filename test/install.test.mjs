@@ -52,8 +52,9 @@ test('a global install puts a working difficode on PATH for every shell', async 
       await t.test(shell[0], async () => {
         const sh = (script) => run([...shell, script], { cwd: repo, env, timeout: 30_000 }).trim();
         assert.equal(sh('difficode --version'), version);
-        const link = new URL(sh('difficode --detach --port 0'));
         try {
+          // Returning at all matters here: the caller reads this pipe until every process closes it.
+          const link = new URL(sh('difficode --detach --port 0'));
           const page = await fetch(link.origin);
           assert.equal(page.status, 200);
           assert.match(await page.text(), /<title>difficode<\/title>/);

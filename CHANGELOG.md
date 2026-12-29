@@ -4,8 +4,8 @@ Versions follow [Semantic Versioning](https://semver.org).
 
 ## 0.2.0
 
-- Works on Windows. The background session no longer opens a console window, and saving a review
-  no longer fails while `difficode wait` reads it.
+- Works on Windows. In PowerShell, `difficode --detach` returns once it has printed the link, no
+  console window opens, and saving a review no longer fails while `difficode wait` reads it.
 - Works in Safari and Firefox. In Safari, line numbers stay out of copied code, and "Delete for
   good?" goes back to "Delete" when you click elsewhere.
 - A comment box opened near the bottom of the window scrolls into view.

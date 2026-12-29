@@ -129,7 +129,7 @@ test('--detach returns the link, wait prints the review, with the agent input sh
   await writeFile(path.join(tmp, 'summary.md'), 'Shouting now.\n');
   await writeFile(path.join(tmp, 'notes.json'), JSON.stringify([{ path: 'a.txt', line: 2, body: 'On purpose.' }]));
   try {
-    const started = await cli(repo, '--detach', '--port', '0', '--summary', '@../summary.md', '--notes', '../notes.json');
+    const started = await cli(repo, '--detach', '--port', '0', '--summary', '@../summary.md', '--notes', '../notes.json', '--context', '0');
     assert.equal(started.code, 0, started.stderr);
     assert.match(started.stdout, /^http:\/\/127\.0\.0\.1:\d+\/open\/[0-9a-f]{32}\n$/, 'stdout is the link alone');
 
@@ -140,6 +140,7 @@ test('--detach returns the link, wait prints the review, with the agent input sh
     const waiting = start(repo, 'wait', '--timeout', '30');
     const data = await reviewAt(started.stdout.trim());
     assert.equal(data.agentSummary, 'Shouting now.');
+    assert.equal(data.model.files[0].hunks[0].rows.length, 2, 'every option reaches the background session');
     assert.equal(data.draft.threads[0].comments[0].body, 'On purpose.');
     const { code, stdout } = await waiting.done;
     assert.equal(code, 0);
