@@ -34,8 +34,8 @@ difficode --staged       # staged changes
 - **Comment** by clicking a line number. Drag for a range.
 - **Answer** the notes your agent left on its own code.
 - **Tick Viewed** as you go. Files that don't change stay ticked in the next round.
-- **Changed your mind?** You have 10 seconds to undo after you submit, or send it
-  right away and close the tab.
+- **Changed your mind?** You have 10 seconds to undo after you submit, or press
+  **Send now** to send it and close the tab.
 
 Press `?` for the keyboard shortcuts. There is a dark theme too.
 

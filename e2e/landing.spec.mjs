@@ -47,7 +47,7 @@ test('the theme follows the system until it is switched, and again after switchi
 /** Playwright's WebKit has no video decoder on every system. */
 const decodes = (page) => video(page).evaluate((v) => [...v.querySelectorAll('source')].some((s) => v.canPlayType(s.type) === 'probably' || (v.canPlayType(s.type) === 'maybe' && s.type === 'video/mp4')));
 
-/** Safari runs on macOS only. WebKit's builds for other systems stop at the end of a loop. */
+/** Safari runs on macOS only. WebKit's builds for other systems stop at the end of a loop or do not start at #t. */
 const notSafari = (browserName) => browserName === 'webkit' && process.platform !== 'darwin';
 
 test('the recording starts by itself on the review page, loops, and stays paused when asked', async ({ page, site, browserName }) => {
@@ -128,14 +128,14 @@ test('the agent instructions can be copied', async ({ page, site, browserName })
   expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^When a change is ready for review, run `difficode --detach`/);
 });
 
-test('with reduced motion the recording waits for a click', async ({ page, site }) => {
+test('with reduced motion the recording waits for a click', async ({ page, site, browserName }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(site);
   await expect(page.locator('.screen')).toBeInViewport({ ratio: 0.9 });
   await page.waitForTimeout(700);
   expect(await video(page).evaluate((v) => v.paused)).toBe(true);
   expect(await time(page)).toBe(0);
-  if (!(await decodes(page))) return;
+  if (notSafari(browserName) || !(await decodes(page))) return;
   await page.getByRole('button', { name: 'Play the recording' }).click();
   await expect.poll(() => time(page)).toBeGreaterThan(6.9);
 });

@@ -10,8 +10,10 @@ const BIN = fileURLToPath(new URL('../bin/difficode.mjs', import.meta.url));
 const lines = (change = {}) => Array.from({ length: 60 }, (_, i) => change[i + 1] ?? `const n${i + 1} = ${i + 1};`).join('\n') + '\n';
 
 export const test = base.extend({
+  /** How long a submitted review can be taken back. */
+  undoSeconds: ['10', { option: true }],
   /** A repository with two changed files, reviewed by a running `difficode`. */
-  review: async ({ page }, use) => {
+  review: async ({ page, undoSeconds }, use) => {
     const tmp = await mkdtemp(path.join(os.tmpdir(), 'difficode-e2e-'));
     const repo = path.join(tmp, 'shop');
     const git = (...args) =>
@@ -29,7 +31,7 @@ export const test = base.extend({
     page.on('pageerror', (err) => errors.push(err.message));
     page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
 
-    const child = spawn(process.execPath, [BIN, '--port', '0', '--summary', 'Adds tax.', '--notes', notes], { cwd: repo });
+    const child = spawn(process.execPath, [BIN, '--port', '0', '--undo', undoSeconds, '--summary', 'Adds tax.', '--notes', notes], { cwd: repo });
     const run = { stdout: '', stderr: '' };
     child.stdout.setEncoding('utf8').on('data', (s) => (run.stdout += s));
     child.stderr.setEncoding('utf8').on('data', (s) => (run.stderr += s));
@@ -37,6 +39,8 @@ export const test = base.extend({
     await expect.poll(() => run.stderr, { timeout: 15_000 }).toContain('/open/');
     await page.goto(/http:\S+/.exec(run.stderr)[0]);
     await expect(page.locator('.file')).toHaveCount(2);
+    // A tab with a history cannot close itself, so the tests can look at it after "Send now".
+    await page.evaluate(() => history.pushState(null, '', '/'));
 
     await use({ done });
 

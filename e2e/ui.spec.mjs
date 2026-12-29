@@ -30,7 +30,7 @@ for (const colorScheme of ['light', 'dark']) {
       await page.getByRole('button', { name: 'Submit review' }).click();
       await expect(page.getByRole('heading', { name: 'Review submitted' })).toBeVisible();
       expect(await problems(page), 'the submitted review').toEqual([]);
-      await page.getByRole('button', { name: 'Send now', exact: true }).click();
+      await page.getByRole('button', { name: 'Send now' }).click();
       await expect(page.getByRole('heading', { name: 'Review sent' })).toBeVisible();
       expect(await problems(page), 'the sent review').toEqual([]);
       await review.done;
@@ -61,10 +61,10 @@ for (const [width, height] of [[375, 667], [768, 1024], [1440, 900]]) {
     await expect(page.getByRole('button', { name: 'Submit review' })).toBeInViewport({ ratio: 1 });
     await page.getByRole('button', { name: 'Submit review' }).click();
     await fits('the undo screen');
-    for (const name of ['Undo', 'Send now', 'Send now and close tab']) {
+    for (const name of ['Undo', 'Send now', 'Copy Markdown']) {
       await expect(page.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
     }
-    await page.getByRole('button', { name: 'Send now', exact: true }).click();
+    await page.getByRole('button', { name: 'Send now' }).click();
     await review.done;
   });
 }
