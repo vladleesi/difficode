@@ -39,27 +39,34 @@
       label();
     });
 
-    var copy = document.getElementById('copy');
-    var command = document.getElementById(copy.getAttribute('data-copy'));
-    copy.addEventListener('click', function () {
-      function done(text) {
-        copy.textContent = text;
-        setTimeout(function () {
-          copy.textContent = 'Copy';
-        }, 1600);
-      }
-      function select() {
-        var range = document.createRange();
-        range.selectNodeContents(command);
-        var selection = window.getSelection();
-        selection.removeAllRanges();
-        selection.addRange(range);
-        done('Selected');
-      }
-      if (!navigator.clipboard) return select();
-      navigator.clipboard.writeText(command.textContent).then(function () {
-        done('Copied');
-      }, select);
+    document.querySelectorAll('.copy').forEach(function (copy) {
+      var source = document.getElementById(copy.getAttribute('data-copy'));
+      copy.addEventListener('click', function () {
+        function done(text) {
+          copy.textContent = text;
+          setTimeout(function () {
+            copy.textContent = 'Copy';
+          }, 1600);
+        }
+        function select() {
+          var range = document.createRange();
+          range.selectNodeContents(source);
+          var selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          done('Selected');
+        }
+        if (!navigator.clipboard) return select();
+        navigator.clipboard.writeText(source.textContent).then(function () {
+          done('Copied');
+        }, select);
+      });
+    });
+
+    // A link in the phone menu goes to a part of this page, so the menu has to close itself.
+    var menu = document.getElementById('menu');
+    menu.addEventListener('click', function (event) {
+      if (event.target.closest('a') && menu.hidePopover && menu.matches(':popover-open')) menu.hidePopover();
     });
 
     // The recording loops while it is on screen. Pausing it by hand, or asking the system for less
@@ -77,7 +84,8 @@
         video.play().catch(function () {
           /* the browser wants a click first, and the button is there */
         });
-      } else {
+      } else if (!video.paused) {
+        // Safari starts the download when a video that never played is paused.
         video.pause();
       }
     }
@@ -87,6 +95,11 @@
     }
     video.addEventListener('play', show);
     video.addEventListener('pause', show);
+    // Only browsers that ignore the loop attribute get here.
+    video.addEventListener('ended', function () {
+      video.currentTime = 0;
+      update();
+    });
     play.addEventListener('click', function () {
       wanted = video.paused;
       update();

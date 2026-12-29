@@ -21,6 +21,12 @@ test('every local file the landing page and the readme name is there', async () 
   for (const name of linked) await access(at(name));
 });
 
+test('the landing page and the readme give agents the same instructions', async () => {
+  const readme = /```md\n([^]*?)```/.exec(await readFile(at('README.md'), 'utf8'))[1];
+  const page = /id="agent-text">([^]*?)<\/p>/.exec(await readFile(at('site/index.html'), 'utf8'))[1];
+  assert.equal(page, readme.trim().replace(/\s+/g, ' '));
+});
+
 test('the local site server sends pages and video ranges, and nothing outside the site', async () => {
   const server = await serveSite();
   const { port } = server.address();

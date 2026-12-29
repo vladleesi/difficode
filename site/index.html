@@ -11,16 +11,9 @@
     <script src="site.js"></script>
   </head>
   <body>
-    <nav class="corner" aria-label="Links">
-      <a href="https://github.com/vladleesi/difficode">GitHub</a>
-      <button type="button" id="theme" aria-label="Switch theme">
-        <svg class="moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8Z"/></svg>
-        <svg class="sun" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M3.5 12.5l1.1-1.1M11.4 4.6l1.1-1.1"/></svg>
-      </button>
-    </nav>
-
-    <main>
-      <section class="hero">
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="bar">
+      <div class="wrap">
         <a class="brand" href="./" rel="home">
           <svg viewBox="0 0 32 32" aria-hidden="true">
             <rect class="mark-tile" width="32" height="32" rx="8"/>
@@ -29,36 +22,232 @@
           </svg>
           <span>difficode</span>
         </a>
-        <h1>Review your agent's changes in the browser.</h1>
-        <p class="lead">Run <code>difficode</code> in the repository and open the link it prints. Comment on lines, submit, and the review is printed in the agent's terminal.</p>
-        <div class="command">
-          <code id="install-command">npm install -g github:vladleesi/difficode</code>
-          <button type="button" id="copy" data-copy="install-command">Copy</button>
+        <nav aria-label="Main">
+          <button type="button" class="menu-button" popovertarget="menu">Menu</button>
+          <ul id="menu" popover>
+            <li><a href="#film">Video</a></li>
+            <li><a href="#features">Features</a></li>
+            <li><a href="#agent">Agent setup</a></li>
+            <li><a href="https://github.com/vladleesi/difficode">GitHub</a></li>
+          </ul>
+        </nav>
+        <div class="bar-end">
+          <button type="button" id="theme" aria-label="Switch theme">
+            <svg class="moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8Z"/></svg>
+            <svg class="sun" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M3.5 12.5l1.1-1.1M11.4 4.6l1.1-1.1"/></svg>
+          </button>
+          <a class="button" href="#install">Install</a>
         </div>
-        <p class="note">Needs Node 20.12 or newer and git. <a href="#film">Watch a review</a></p>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero">
+        <div class="wrap">
+          <div class="hero-text">
+            <h1>Review your agent's changes in the browser.</h1>
+            <p class="lead">Run <code>difficode</code> in the repository and open the link it prints. Comment on lines, submit, and the review is printed in the agent's terminal.</p>
+            <div class="command">
+              <code id="install-command">npm install -g github:vladleesi/difficode</code>
+              <button type="button" class="copy" data-copy="install-command">Copy</button>
+            </div>
+            <p class="note">Needs Node 20.12 or newer and git. <a href="#film">Watch a review</a></p>
+          </div>
+          <div class="stage" role="img" aria-label="The review page with a Kotlin change. The agent asks a question on line 10 and the reviewer answers it. In the terminal, the agent gets the review and fixes both threads.">
+            <div class="window" aria-hidden="true">
+              <div class="window-bar">
+                <span class="window-brand">
+                  <svg viewBox="0 0 32 32" aria-hidden="true">
+                    <rect class="mark-tile" width="32" height="32" rx="8"/>
+                    <rect class="mark-old" x="6" y="6.5" width="11" height="6.5" rx="1"/>
+                    <path class="mark-new" d="M7 15H25A1 1 0 0 1 26 16V21.5A1 1 0 0 1 25 22.5H15L10 27V22.5H7A1 1 0 0 1 6 21.5V16A1 1 0 0 1 7 15Z"/>
+                  </svg>
+                  difficode
+                </span>
+                <span class="window-where"><b>backlog-app</b> on main</span>
+                <span class="window-finish">Finish review</span>
+              </div>
+              <div class="file-head">app/src/main/kotlin/backlog/<b>BacklogEntry.kt</b> <span class="plus">+13</span> <span class="minus">-2</span></div>
+              <div class="diff">
+                <div class="row"><i>1</i><i>1</i><code><b class="k">package</b> backlog</code></div>
+                <div class="row"><i>2</i><i>2</i><code></code></div>
+                <div class="row add"><i></i><i>3</i><code><b class="k">enum class</b> Status(<b class="k">val</b> key: <b class="t">String</b>) {</code></div>
+                <div class="row add"><i></i><i>4</i><code>    BACKLOG(<b class="s">"backlog"</b>),</code></div>
+                <div class="row add"><i></i><i>5</i><code>    PLAYING(<b class="s">"playing"</b>),</code></div>
+                <div class="row add"><i></i><i>6</i><code>    DONE(<b class="s">"done"</b>),</code></div>
+                <div class="row add"><i></i><i>7</i><code>    DROPPED(<b class="s">"dropped"</b>);</code></div>
+                <div class="row add"><i></i><i>8</i><code></code></div>
+                <div class="row add"><i></i><i>9</i><code>    <b class="k">companion object</b> {</code></div>
+                <div class="row add marked"><i></i><i>10</i><code>        <b class="k">fun</b> fromKey(key: <b class="t">String</b>): <b class="t">Status</b> = entries.first { it.key == key }</code></div>
+                <div class="thread">
+                  <p><b>Agent</b><br>An unknown stored key makes fromKey throw, which fails the whole observe() flow. Is failing loudly right, or should it fall back to BACKLOG?</p>
+                  <p class="answer"><b>You</b><br>Fall back to BACKLOG. One bad row should not break the list.</p>
+                </div>
+                <div class="row add"><i></i><i>11</i><code>    }</code></div>
+                <div class="row add"><i></i><i>12</i><code>}</code></div>
+                <div class="row add"><i></i><i>13</i><code></code></div>
+                <div class="row"><i>3</i><i>14</i><code><b class="k">data class</b> BacklogEntry(</code></div>
+                <div class="row"><i>4</i><i>15</i><code>    <b class="k">val</b> gameId: <b class="t">Long</b>,</code></div>
+                <div class="row del"><i>5</i><i></i><code>    <b class="k">val</b> status: <mark>String</mark>,</code></div>
+                <div class="row add"><i></i><i>16</i><code>    <b class="k">val</b> status: <mark>Status</mark>,</code></div>
+                <div class="row"><i>6</i><i>17</i><code>    <b class="k">val</b> addedAt: <b class="t">Long</b>,</code></div>
+                <div class="row"><i>7</i><i>18</i><code>)</code></div>
+              </div>
+            </div>
+            <div class="terminal" aria-hidden="true">
+              <p><span class="dim">$</span> difficode wait</p>
+              <p class="step"><b># Code review: changes requested</b></p>
+              <p class="step">## Open threads (2)</p>
+              <p class="step"><span class="ok">●</span> Both review threads are fixed.</p>
+            </div>
+          </div>
+        </div>
       </section>
 
       <section class="film" id="film" aria-labelledby="film-title">
-        <h2 id="film-title">A review with Claude Code</h2>
-        <p id="film-text">Claude changes a sample project and gives a link. The change gets two comments in the browser, and Claude fixes both. The waiting is cut out.</p>
-        <div class="player">
-          <!-- The controls are for pages without JavaScript. site.js puts its two buttons in their place. -->
-          <video controls muted loop playsinline loading="lazy" preload="none" width="1200" height="750" poster="poster.webp" aria-labelledby="film-title" aria-describedby="film-text">
-            <source src="review.webm" type='video/webm; codecs="av01.0.08M.08"'>
-            <source src="review.mp4" type="video/mp4">
-            <a href="review.mp4">Download the video</a>
-          </video>
-          <div class="player-buttons" hidden>
-            <button type="button" id="play" aria-label="Play the recording">
-              <svg class="to-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.2 3.2v9.6L12.8 8Z"/></svg>
-              <svg class="to-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.4 3.2h2.4v9.6H4.4zM9.2 3.2h2.4v9.6H9.2z"/></svg>
-            </button>
-            <button type="button" id="full" aria-label="Show the recording full screen">
-              <svg class="line" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.8 2.8h3.4v3.4M6.2 13.2H2.8V9.8M13.2 2.8 9.4 6.6M2.8 13.2l3.8-3.8"/></svg>
-            </button>
+        <div class="wrap">
+          <div class="film-text">
+            <h2 id="film-title">A review with Claude Code</h2>
+            <ol id="film-text">
+              <li>Claude changes a sample project and gives a link.</li>
+              <li>The change gets two comments in the browser.</li>
+              <li>Claude reads the review and fixes both.</li>
+            </ol>
+            <p class="note">The waiting is cut out.</p>
+          </div>
+          <div class="player">
+            <!-- The controls are for pages without JavaScript. site.js puts its two buttons in their place. -->
+            <video controls muted loop playsinline loading="lazy" preload="none" width="1200" height="750" poster="poster.webp" aria-labelledby="film-title" aria-describedby="film-text">
+              <source src="review.webm" type='video/webm; codecs="av01.0.08M.08"'>
+              <source src="review.mp4" type="video/mp4">
+              <a href="review.mp4">Download the video</a>
+            </video>
+            <div class="player-buttons" hidden>
+              <button type="button" id="play" aria-label="Play the recording">
+                <svg class="to-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.2 3.2v9.6L12.8 8Z"/></svg>
+                <svg class="to-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.4 3.2h2.4v9.6H4.4zM9.2 3.2h2.4v9.6H9.2z"/></svg>
+              </button>
+              <button type="button" id="full" aria-label="Show the recording full screen">
+                <svg class="line" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.8 2.8h3.4v3.4M6.2 13.2H2.8V9.8M13.2 2.8 9.4 6.6M2.8 13.2l3.8-3.8"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="features" id="features" aria-labelledby="features-title">
+        <div class="wrap">
+          <h2 id="features-title">Reads like a pull request</h2>
+          <div class="cards">
+            <article class="card wide">
+              <div class="card-text">
+                <h3>Comment on a line or a range</h3>
+                <p>Click a line number, or drag over several. Your agent gets the code next to every comment.</p>
+              </div>
+              <div class="art" aria-hidden="true">
+                <div class="sheet diff">
+                  <div class="row add picked"><i></i><i>4</i><code>    BACKLOG(<b class="s">"backlog"</b>),</code></div>
+                  <div class="row add picked"><i></i><i>5</i><code>    PLAYING(<b class="s">"playing"</b>),</code></div>
+                  <div class="row add picked"><i></i><i>6</i><code>    DONE(<b class="s">"done"</b>),</code></div>
+                  <div class="thread composer"><p class="dim">Lines 4 to 6</p><p class="field">Sort these by name.</p><p><span class="fake-button">Comment</span></p></div>
+                </div>
+              </div>
+            </article>
+            <article class="card">
+              <div class="card-text">
+                <h3>Skip what you have read</h3>
+                <p>Files you ticked stay ticked in the next round, unless they changed.</p>
+              </div>
+              <div class="art" aria-hidden="true">
+                <ul class="sheet files">
+                  <li class="read">BacklogRepository.kt <span class="tick"></span></li>
+                  <li class="read">backlog.md <span class="tick"></span></li>
+                  <li>BacklogEntry.kt <span class="tick"></span></li>
+                  <li>Status.kt <span class="tick"></span></li>
+                </ul>
+              </div>
+            </article>
+            <article class="card">
+              <div class="card-text">
+                <h3>Take a review back</h3>
+                <p>You have 10 seconds to undo, or you can send it right away.</p>
+              </div>
+              <div class="art" aria-hidden="true">
+                <div class="sheet sent">
+                  <p class="sent-title">Review submitted</p>
+                  <p class="dim">Sending to the agent in <b>7 s</b>. Undo to keep editing.</p>
+                  <p class="sent-buttons"><span class="fake-button">Undo</span> <span class="fake-button plain">Send now and close tab</span></p>
+                </div>
+              </div>
+            </article>
+            <article class="card wide">
+              <div class="card-text">
+                <h3>Pick what to review</h3>
+                <p>Start with the uncommitted changes, or compare with any branch or commit.</p>
+              </div>
+              <div class="art">
+                <dl class="sheet commands">
+                  <div><dt>difficode</dt><dd>uncommitted changes, new files included</dd></div>
+                  <div><dt>difficode main</dt><dd>everything since a branch or commit</dd></div>
+                  <div><dt>difficode main...HEAD</dt><dd>only what this branch added</dd></div>
+                  <div><dt>difficode --staged</dt><dd>staged changes</dd></div>
+                </dl>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="agent" id="agent" aria-labelledby="agent-title">
+        <div class="wrap">
+          <div class="agent-head">
+            <h2 id="agent-title">Set up your agent with one paste</h2>
+            <p>Any agent that reads <code>AGENTS.md</code> or <code>CLAUDE.md</code> can ask you for a review. With <a class="whole" href="https://github.com/vladleesi/agent-guidelines">agent-guidelines</a> 4.14.1 or newer it already does.</p>
+          </div>
+          <div class="papers">
+            <div class="paper">
+              <div class="paper-head"><h3>Paste into AGENTS.md</h3><button type="button" class="copy" data-copy="agent-text">Copy</button></div>
+              <p class="mono" id="agent-text">When a change is ready for review, run `difficode --detach`, then start `difficode wait` in the background. End your message with a short report and the link, so I can open it. If you can't run commands in the background, send me the link in a message before you wait. If `difficode wait` exits with code 3, run it again. When the review arrives, act on it: "approved" means continue, "changes requested" means fix every open thread first, and "comments only" means answer the questions before changing code.</p>
+            </div>
+            <div class="paper">
+              <div class="paper-head"><h3>What your agent gets back</h3></div>
+              <div class="mono">
+                <p><b># Code review: changes requested</b></p>
+                <p>backlog-app · main · HEAD → working tree · 5 files (+28 −7)</p>
+                <p><b>## Open threads (2)</b></p>
+                <p><b>### 1.</b> BacklogEntry.kt line 10</p>
+                <p class="quoted">+ fun fromKey(key: String): Status = entries.first { it.key == key }</p>
+                <p>- <b>Reviewer:</b> Fall back to BACKLOG. One bad row should not break the list.</p>
+                <p><b>### 2.</b> BacklogEntry.kt line 3</p>
+                <p>- <b>Reviewer:</b> Move this to Status.kt.</p>
+              </div>
+            </div>
           </div>
         </div>
       </section>
     </main>
+
+    <footer class="closing" id="install" aria-labelledby="install-title">
+      <div class="slab">
+        <div class="closing-top">
+          <h2 id="install-title">Install difficode and read the next change</h2>
+          <div class="command">
+            <code id="install-again">npm install -g github:vladleesi/difficode</code>
+            <button type="button" class="copy" data-copy="install-again">Copy</button>
+          </div>
+          <ul class="facts">
+            <li>Your code stays on your machine: the server listens on 127.0.0.1 only.</li>
+            <li>It never touches your files, index or history.</li>
+            <li>macOS, Linux and Windows, in Chrome, Edge, Firefox and Safari.</li>
+          </ul>
+        </div>
+        <ul class="links">
+          <li><a href="https://github.com/vladleesi/difficode">GitHub</a></li>
+          <li><a href="https://github.com/vladleesi/difficode/releases">Releases</a></li>
+          <li><a href="https://github.com/vladleesi/difficode/issues">Issues</a></li>
+          <li><a href="https://github.com/vladleesi/difficode/blob/main/LICENSE">MIT license</a></li>
+        </ul>
+      </div>
+    </footer>
   </body>
 </html>

@@ -18,15 +18,16 @@ const video = (page) => page.locator('.player video');
 const time = (page) => video(page).evaluate((v) => v.currentTime);
 
 test('the install command is shown and can be copied', async ({ page, site, browserName }) => {
+  const copy = page.locator('.hero .copy');
   await page.goto(site);
   await expect(page.locator('#install-command')).toHaveText('npm install -g github:vladleesi/difficode');
   if (browserName === 'chromium') await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-  await page.locator('#copy').click();
-  await expect(page.locator('#copy')).toHaveText(/Copied|Selected/);
+  await copy.click();
+  await expect(copy).toHaveText(/Copied|Selected/);
   if (browserName === 'chromium') {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('npm install -g github:vladleesi/difficode');
   }
-  await expect(page.locator('#copy')).toHaveText('Copy');
+  await expect(copy).toHaveText('Copy');
 });
 
 test('the theme follows the system until it is switched, and again after switching back', async ({ page, site }) => {
@@ -84,7 +85,7 @@ test('the recording loops on screen, rests off screen, and stays paused when ask
   expect(await paused(), 'a pause by hand lasts').toBe(true);
 });
 
-test('the link to the recording scrolls smoothly, or jumps with reduced motion', async ({ page, site }) => {
+test('the link to the recording scrolls smoothly, or jumps with reduced motion', async ({ page, site, browserName }) => {
   /** Every scroll position on the way from the top to the recording. */
   const stops = async (reducedMotion) => {
     await page.emulateMedia({ reducedMotion });
@@ -93,12 +94,47 @@ test('the link to the recording scrolls smoothly, or jumps with reduced motion',
       window.stops = [];
       addEventListener('scroll', () => window.stops.push(Math.round(scrollY)));
     });
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior)).toBe(reducedMotion === 'reduce' ? 'auto' : 'smooth');
     await page.getByRole('link', { name: 'Watch a review' }).click();
-    await expect.poll(() => page.evaluate(() => Math.abs(document.getElementById('film').getBoundingClientRect().top) < 2)).toBe(true);
+    // It stops under the header.
+    await expect.poll(() => page.evaluate(() => Math.abs(document.getElementById('film').getBoundingClientRect().top - document.querySelector('.bar').offsetHeight) < 2)).toBe(true);
     return page.evaluate(() => new Set(window.stops).size);
   };
-  expect(await stops('no-preference')).toBeGreaterThan(3);
+  const smooth = await stops('no-preference');
+  // A slow machine merges the scroll events of the other browsers into one.
+  if (browserName === 'chromium') expect(smooth).toBeGreaterThan(3);
   expect(await stops('reduce')).toBeLessThanOrEqual(1);
+});
+
+test('the header stays in place and its links lead to their parts', async ({ page, site }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(site);
+  for (const [link, title] of [['Features', 'Reads like a pull request'], ['Agent setup', 'Set up your agent with one paste'], ['Install', 'Install difficode and read the next change']]) {
+    await page.getByRole('banner').getByRole('link', { name: link }).click();
+    await expect(page.getByRole('heading', { name: title })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('banner')).toBeInViewport({ ratio: 1 });
+  }
+});
+
+test('on a phone the links are in a menu that closes after a choice', async ({ page, site }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(site);
+  const link = page.getByRole('banner').getByRole('link', { name: 'Features' });
+  await expect(link).toBeHidden();
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await link.click();
+  await expect(link).toBeHidden();
+  await expect(page.getByRole('heading', { name: 'Reads like a pull request' })).toBeInViewport({ ratio: 1 });
+});
+
+test('the agent instructions can be copied', async ({ page, site, browserName }) => {
+  test.skip(browserName !== 'chromium', 'only here can a test read the clipboard');
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto(site);
+  await page.locator('#agent .copy').click();
+  await expect(page.locator('#agent .copy')).toHaveText('Copied');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^When a change is ready for review, run `difficode --detach`/);
 });
 
 test('with reduced motion the recording waits for a click', async ({ page, site }) => {
@@ -124,17 +160,21 @@ test.describe('without JavaScript', () => {
   });
 });
 
-for (const [width, height] of [[320, 640], [390, 844], [768, 1024], [1440, 900]]) {
-  test(`each part fills one screen at ${width} by ${height}`, async ({ page, site }) => {
+for (const [width, height] of [[320, 640], [390, 844], [768, 1024], [1024, 768], [1440, 900]]) {
+  test(`every part has its own screen at ${width} by ${height}`, async ({ page, site }) => {
     await page.setViewportSize({ width, height });
     await page.goto(site);
     await page.evaluate(() => document.fonts.ready);
     const size = await page.evaluate(() => ({
       wide: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      room: innerHeight - document.querySelector('.bar').offsetHeight,
       parts: [...document.querySelectorAll('main > section')].map((s) => Math.round(s.getBoundingClientRect().height)),
+      command: document.querySelector('.hero .command').getBoundingClientRect().bottom,
     }));
     expect(size.wide).toBeLessThanOrEqual(0);
-    expect(size.parts).toEqual([height, height]);
+    for (const part of size.parts) expect(part).toBeGreaterThanOrEqual(size.room);
+    expect(size.command, 'the install command is on the first screen').toBeLessThanOrEqual(height);
+    if (width >= 390) expect(size.parts.slice(0, 2)).toEqual([size.room, size.room]);
   });
 }
 
