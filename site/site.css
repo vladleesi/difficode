@@ -23,7 +23,7 @@
   --faint: #697066;
   --wash: #e4e8df;
   --mark: #ffd633;
-  --mark-edge: #8f7200;
+  --mark-edge: rgb(31 26 0 / 22%);
   --on-mark: #1f1a00;
   --focus: #171a16;
   --tile: #171a16;
