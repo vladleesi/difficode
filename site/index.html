@@ -4,12 +4,88 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
-    <title>difficode: review your agent's changes in the browser</title>
-    <meta name="description" content="difficode opens your agent's changes as a diff in the browser. Comment on lines, submit, and the review is printed in the agent's terminal.">
+    <title>difficode: local code review for AI coding agents</title>
+    <meta name="description" content="Open your AI coding agent's changes as a diff in the browser and comment on lines. The review goes back to Claude Code, Codex or any agent in your terminal.">
+    <link rel="canonical" href="https://vladleesi.dev/difficode/">
+    <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="difficode">
+    <meta property="og:url" content="https://vladleesi.dev/difficode/">
+    <meta property="og:title" content="Review your coding agent's changes in the browser">
+    <meta property="og:description" content="Open your AI coding agent's changes as a diff in the browser and comment on lines. The review goes back to Claude Code, Codex or any agent in your terminal.">
+    <meta property="og:image" content="https://vladleesi.dev/difficode/share.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Yellow page with the words: Review your coding agent's changes in the browser. Next to it, a diff with a comment on one line.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:creator" content="@vladleesi">
+    <meta name="theme-color" content="#f1f3ee" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#141613" media="(prefers-color-scheme: dark)">
     <link rel="icon" href="mark.svg" type="image/svg+xml">
     <link rel="preload" href="poster.webp" as="image" fetchpriority="high">
     <link rel="stylesheet" href="site.css">
     <script src="site.js"></script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://vladleesi.dev/difficode/#app",
+            "name": "difficode",
+            "url": "https://vladleesi.dev/difficode/",
+            "description": "Local code review in the browser for changes made by an AI coding agent. Comments go back to the agent in the terminal.",
+            "applicationCategory": "DeveloperApplication",
+            "operatingSystem": "macOS, Linux, Windows",
+            "softwareRequirements": "Node 20.12 or newer, git",
+            "downloadUrl": "https://www.npmjs.com/package/difficode",
+            "license": "https://opensource.org/license/mit",
+            "isAccessibleForFree": true,
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            },
+            "image": "https://vladleesi.dev/difficode/share.png",
+            "screenshot": "https://vladleesi.dev/difficode/poster.webp",
+            "author": {
+              "@type": "Person",
+              "@id": "https://vladleesi.dev/#person",
+              "name": "Vladislav Kochetov",
+              "url": "https://vladleesi.dev/"
+            },
+            "sameAs": [
+              "https://github.com/vladleesi/difficode",
+              "https://www.npmjs.com/package/difficode"
+            ]
+          },
+          {
+            "@type": "WebPage",
+            "@id": "https://vladleesi.dev/difficode/",
+            "url": "https://vladleesi.dev/difficode/",
+            "name": "difficode: local code review for AI coding agents",
+            "description": "Open your AI coding agent's changes as a diff in the browser and comment on lines. The review goes back to Claude Code, Codex or any agent in your terminal.",
+            "inLanguage": "en",
+            "mainEntity": {
+              "@id": "https://vladleesi.dev/difficode/#app"
+            },
+            "primaryImageOfPage": "https://vladleesi.dev/difficode/share.png"
+          },
+          {
+            "@type": "VideoObject",
+            "name": "A code review with difficode and Claude Code",
+            "description": "Claude Code reports what it changed and gives a link. The change is reviewed in the browser and sent, and Claude Code fixes the comments.",
+            "thumbnailUrl": "https://vladleesi.dev/difficode/poster.webp",
+            "contentUrl": "https://vladleesi.dev/difficode/review.mp4",
+            "uploadDate": "2026-12-29T00:00:00Z",
+            "duration": "PT39S",
+            "isPartOf": {
+              "@id": "https://vladleesi.dev/difficode/"
+            }
+          }
+        ]
+      }
+    </script>
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
@@ -45,7 +121,7 @@
       <section class="hero">
         <div class="wrap">
           <div class="hero-text">
-            <h1>Review your agent's changes in the browser.</h1>
+            <h1>Review your coding agent's changes in the browser.</h1>
             <p class="lead">Run <code>difficode</code> in the repository and open the link it prints. Comment on lines, submit, and the review is printed in the agent's terminal.</p>
             <div class="command">
               <code id="install-command">npm install -g difficode</code>
@@ -167,6 +243,38 @@
           </div>
         </div>
       </section>
+
+      <section class="questions" id="questions" aria-labelledby="questions-title">
+        <div class="wrap">
+          <h2 id="questions-title">Questions about difficode</h2>
+          <div class="answers">
+            <div>
+              <h3>Which coding agents does it work with?</h3>
+              <p>Any agent that can run a command in your terminal, such as Claude Code or Codex. difficode is a plain command that prints the review as Markdown, or as JSON with <code class="whole">--format json</code>.</p>
+            </div>
+            <div>
+              <h3>How is it different from a pull request?</h3>
+              <p>You review before anything is committed or pushed. Your comments go straight to the agent that wrote the code, and it can fix them in the same session.</p>
+            </div>
+            <div>
+              <h3>Does my code leave my machine?</h3>
+              <p>difficode uploads nothing and has no accounts. The review page is served from your own computer, and each link works for one session. Your agent reads the review as it reads any other terminal output.</p>
+            </div>
+            <div>
+              <h3>Can I use it without an agent?</h3>
+              <p>Yes. Run <code>difficode</code> in any git repository to read your own changes before you commit them. The review is printed in your terminal.</p>
+            </div>
+            <div>
+              <h3>What does it cost?</h3>
+              <p>Nothing. difficode is open source under the MIT license.</p>
+            </div>
+            <div>
+              <h3>How do I update it?</h3>
+              <p>Run <code>npm install -g difficode</code> again. It installs the last release.</p>
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
 
     <footer class="closing" id="install" aria-labelledby="install-title">
@@ -185,6 +293,7 @@
         </div>
         <ul class="links">
           <li><a href="https://github.com/vladleesi/difficode">GitHub</a></li>
+          <li><a href="https://www.npmjs.com/package/difficode">npm</a></li>
           <li><a href="https://github.com/vladleesi/difficode/releases">Releases</a></li>
           <li><a href="https://github.com/vladleesi/difficode/issues">Issues</a></li>
           <li><a href="https://github.com/vladleesi/difficode/blob/main/LICENSE">MIT license</a></li>
