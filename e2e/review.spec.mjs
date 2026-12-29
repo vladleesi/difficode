@@ -131,6 +131,11 @@ test('keyboard shortcuts work, and deleting takes a second click', async ({ page
   await page.locator('#filter').click();
   await comment.hover();
   await expect(comment.getByRole('button', { name: 'Delete', exact: true })).toBeVisible();
+
+  // Moving on with the keyboard disarms it as well.
+  await comment.getByRole('button', { name: 'Delete', exact: true }).click();
+  await comment.locator('xpath=ancestor::article').locator('.reply').focus();
+  await comment.hover();
   await comment.getByRole('button', { name: 'Delete', exact: true }).click();
   await comment.getByRole('button', { name: 'Delete for good?' }).click();
   await expect(comment).toHaveCount(0);

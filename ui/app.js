@@ -379,15 +379,20 @@
           type: 'button',
           onclick: (e) => {
             // Two clicks: the first one arms the button, so a slip does not lose a comment.
-            if (e.currentTarget.dataset.armed) return removeComment(t, c);
-            e.currentTarget.dataset.armed = '1';
-            // Safari does not focus a clicked button, and without focus there is no blur to disarm it.
-            e.currentTarget.focus();
-            e.currentTarget.textContent = 'Delete for good?';
-          },
-          onblur: (e) => {
-            delete e.currentTarget.dataset.armed;
-            e.currentTarget.textContent = 'Delete';
+            const button = e.currentTarget;
+            if (button.dataset.armed) return removeComment(t, c);
+            button.dataset.armed = '1';
+            button.textContent = 'Delete for good?';
+            // Not `blur`: Safari does not focus a clicked button, and blurs a focused one before its click.
+            const armed = new AbortController();
+            const disarm = (event) => {
+              if (button.contains(event.target)) return;
+              armed.abort();
+              delete button.dataset.armed;
+              button.textContent = 'Delete';
+            };
+            document.addEventListener('pointerdown', disarm, { signal: armed.signal });
+            document.addEventListener('focusin', disarm, { signal: armed.signal });
           },
         }, 'Delete'),
       );
