@@ -78,8 +78,10 @@ npm ci && npx playwright install && npm run test:browser
 scripts/sample-repo.sh /tmp/sample && (cd /tmp/sample && difficode)
 ```
 
-To release, raise the [semantic version](https://semver.org) with `npm version --no-git-tag-version`
-and add its notes to [CHANGELOG.md](CHANGELOG.md). When the checks pass on `main`, CI publishes
-the tag, the release and the [landing page](https://vladleesi.dev/difficode/).
+To release, open a pull request from a branch named after the full
+[semantic version](https://semver.org), such as `release-0.2.0`. Raise the version there with
+`npm version --no-git-tag-version` and add its notes to [CHANGELOG.md](CHANGELOG.md). Once it is
+merged and the checks pass on `main`, CI publishes the tag, the release and the
+[landing page](https://vladleesi.dev/difficode/).
 
 [MIT](LICENSE). Google Sans Flex and JetBrains Mono are under the [SIL Open Font License](ui/fonts).
