@@ -4,7 +4,7 @@
   src: url("fonts/google-sans-flex-latin-wght-normal.woff2") format("woff2");
   font-weight: 1 1000;
   font-style: normal;
-  font-display: optional; /* never swaps text that is already shown */
+  font-display: optional; /* shown text never changes; a late typeface waits for the next page */
 }
 @font-face {
   font-family: "JetBrains Mono";
@@ -12,62 +12,6 @@
   font-weight: 100 800;
   font-style: normal;
   font-display: optional;
-}
-/* Stand-ins until the typefaces arrive. They take the same room, so no text moves. Arial and its free twins share
-   their widths, but get no wider with the weight, so each range of weights has its own measured size. */
-@font-face {
-  font-family: "Sans stand-in";
-  src: local("Arial"), local("ArialMT"), local("Liberation Sans"), local("Arimo");
-  font-weight: 1 422;
-  size-adjust: 100.6%;
-  ascent-override: 96.0%;
-  descent-override: 28.4%;
-  line-gap-override: 0%;
-}
-@font-face {
-  font-family: "Sans stand-in";
-  src: local("Arial"), local("ArialMT"), local("Liberation Sans"), local("Arimo");
-  font-weight: 423 475;
-  size-adjust: 101.5%;
-  ascent-override: 95.2%;
-  descent-override: 28.2%;
-  line-gap-override: 0%;
-}
-@font-face {
-  font-family: "Sans stand-in";
-  src: local("Arial"), local("ArialMT"), local("Liberation Sans"), local("Arimo");
-  font-weight: 476 549;
-  size-adjust: 103.6%;
-  ascent-override: 93.2%;
-  descent-override: 27.6%;
-  line-gap-override: 0%;
-}
-@font-face {
-  font-family: "Sans stand-in";
-  src: local("Arial Bold"), local("Arial-BoldMT"), local("Liberation Sans Bold"), local("Arimo Bold");
-  font-weight: 550 604;
-  size-adjust: 98.1%;
-  ascent-override: 98.5%;
-  descent-override: 29.2%;
-  line-gap-override: 0%;
-}
-@font-face {
-  font-family: "Sans stand-in";
-  src: local("Arial Bold"), local("Arial-BoldMT"), local("Liberation Sans Bold"), local("Arimo Bold");
-  font-weight: 605 1000;
-  size-adjust: 99.5%;
-  ascent-override: 97.1%;
-  descent-override: 28.7%;
-  line-gap-override: 0%;
-}
-@font-face {
-  font-family: "Mono stand-in";
-  src: local("Menlo Regular"), local("Menlo-Regular"), local("DejaVu Sans Mono"), local("Liberation Mono"), local("Courier New");
-  font-weight: 100 800;
-  size-adjust: 99.6%;
-  ascent-override: 102.4%;
-  descent-override: 30.1%;
-  line-gap-override: 0%;
 }
 
 :root {
@@ -90,8 +34,8 @@
   --k: #8a2c7a;
   --s: #0b6e66;
   --t: #6b5600;
-  --sans: "Google Sans Flex", "Sans stand-in", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
-  --mono: "JetBrains Mono", "Mono stand-in", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: "Google Sans Flex", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --side: min(5vw, 3rem);
   --bar: 4rem;
   --page: 88rem;

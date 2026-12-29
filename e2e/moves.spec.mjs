@@ -54,7 +54,7 @@ test('the landing page stays still when the typefaces arrive, and on a refresh',
     await page.waitForTimeout(300);
     expect(await page.evaluate(() => window.shifts)).toEqual([]);
     expect(await movesWithFonts(page, ['h1', '.lead', 'nav a:last-child', '#install-command', '.player', '#agent-text', 'footer'], 1000)).toEqual([]);
-    // Without a delay the page gets its own typefaces, not the stand-ins.
+    // Without a delay the page gets its own typefaces, not the system's.
     await page.unroute(/\.woff2$/);
     await page.reload();
     const width = () => page.locator('h1').evaluate((el) => {
