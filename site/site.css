@@ -182,7 +182,7 @@ main > section {
   fill: var(--tile);
 }
 .mark-old {
-  fill: #8b9386;
+  fill: #9aa295;
 }
 .mark-new {
   fill: var(--mark);
