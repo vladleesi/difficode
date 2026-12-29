@@ -7,7 +7,7 @@
 difficode opens the change in your browser. Comment on the lines, press send, and your agent
 gets the review in its terminal and starts fixing.
 
-![In a terminal, the agent reports what it changed and gives a link. The change is reviewed in the browser and sent. Back in the terminal, the agent prints the review and fixes the open thread.](docs/review.gif)
+![In a terminal, Claude Code reports what it changed and gives a link. The change is reviewed in the browser and sent. Back in the terminal, Claude reads the review and fixes both threads.](docs/review.webp)
 
 ## Install
 
