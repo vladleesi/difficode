@@ -73,7 +73,7 @@
     // motion, keeps it still until the button is pressed.
     var video = document.querySelector('.player video');
     if (!video || !window.IntersectionObserver) return;
-    var player = video.parentNode;
+    var player = video.closest('.player');
     var play = document.getElementById('play');
     var full = document.getElementById('full');
     var calm = window.matchMedia('(prefers-reduced-motion: reduce)');

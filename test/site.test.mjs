@@ -8,7 +8,7 @@ const at = (name) => new URL(`../${name}`, import.meta.url);
 
 test('every local file the landing page and the readme name is there', async () => {
   const html = await readFile(at('site/index.html'), 'utf8');
-  const used = [...html.matchAll(/(?:src|href|poster)="([^"#:]+)"/g)].map((m) => m[1]).filter((name) => name !== './');
+  const used = [...html.matchAll(/(?:src|href|poster)="([^"#:]+)(?:#[^"]*)?"/g)].map((m) => m[1]).filter((name) => name !== './');
   assert.ok(used.includes('review.webm') && used.includes('poster.webp'), used.join(' '));
   for (const name of used) await access(at(`site/${name}`));
 

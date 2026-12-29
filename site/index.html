@@ -7,6 +7,7 @@
     <title>difficode: review your agent's changes in the browser</title>
     <meta name="description" content="difficode opens your agent's changes as a diff in the browser. Comment on lines, submit, and the review is printed in the agent's terminal.">
     <link rel="icon" href="mark.svg" type="image/svg+xml">
+    <link rel="preload" href="poster.webp" as="image" fetchpriority="high">
     <link rel="stylesheet" href="site.css">
     <script src="site.js"></script>
   </head>
@@ -25,7 +26,6 @@
         <nav aria-label="Main">
           <button type="button" class="menu-button" popovertarget="menu">Menu</button>
           <ul id="menu" popover>
-            <li><a href="#film">Video</a></li>
             <li><a href="#features">Features</a></li>
             <li><a href="#agent">Agent setup</a></li>
             <li><a href="https://github.com/vladleesi/difficode">GitHub</a></li>
@@ -51,77 +51,19 @@
               <code id="install-command">npm install -g github:vladleesi/difficode</code>
               <button type="button" class="copy" data-copy="install-command">Copy</button>
             </div>
-            <p class="note">Needs Node 20.12 or newer and git. <a href="#film">Watch a review</a></p>
-          </div>
-          <div class="stage" role="img" aria-label="The review page with a Kotlin change. The agent asks a question on line 10 and the reviewer answers it. In the terminal, the agent gets the review and fixes both threads.">
-            <div class="window" aria-hidden="true">
-              <div class="window-bar">
-                <span class="window-brand">
-                  <svg viewBox="0 0 32 32" aria-hidden="true">
-                    <rect class="mark-tile" width="32" height="32" rx="8"/>
-                    <rect class="mark-old" x="6" y="6.5" width="11" height="6.5" rx="1"/>
-                    <path class="mark-new" d="M7 15H25A1 1 0 0 1 26 16V21.5A1 1 0 0 1 25 22.5H15L10 27V22.5H7A1 1 0 0 1 6 21.5V16A1 1 0 0 1 7 15Z"/>
-                  </svg>
-                  difficode
-                </span>
-                <span class="window-where"><b>backlog-app</b> on main</span>
-                <span class="window-finish">Finish review</span>
-              </div>
-              <div class="file-head">app/src/main/kotlin/backlog/<b>BacklogEntry.kt</b> <span class="plus">+13</span> <span class="minus">-2</span></div>
-              <div class="diff">
-                <div class="row"><i>1</i><i>1</i><code><b class="k">package</b> backlog</code></div>
-                <div class="row"><i>2</i><i>2</i><code></code></div>
-                <div class="row add"><i></i><i>3</i><code><b class="k">enum class</b> Status(<b class="k">val</b> key: <b class="t">String</b>) {</code></div>
-                <div class="row add"><i></i><i>4</i><code>    BACKLOG(<b class="s">"backlog"</b>),</code></div>
-                <div class="row add"><i></i><i>5</i><code>    PLAYING(<b class="s">"playing"</b>),</code></div>
-                <div class="row add"><i></i><i>6</i><code>    DONE(<b class="s">"done"</b>),</code></div>
-                <div class="row add"><i></i><i>7</i><code>    DROPPED(<b class="s">"dropped"</b>);</code></div>
-                <div class="row add"><i></i><i>8</i><code></code></div>
-                <div class="row add"><i></i><i>9</i><code>    <b class="k">companion object</b> {</code></div>
-                <div class="row add marked"><i></i><i>10</i><code>        <b class="k">fun</b> fromKey(key: <b class="t">String</b>): <b class="t">Status</b> = entries.first { it.key == key }</code></div>
-                <div class="thread">
-                  <p><b>Agent</b><br>An unknown stored key makes fromKey throw, which fails the whole observe() flow. Is failing loudly right, or should it fall back to BACKLOG?</p>
-                  <p class="answer"><b>You</b><br>Fall back to BACKLOG. One bad row should not break the list.</p>
-                </div>
-                <div class="row add"><i></i><i>11</i><code>    }</code></div>
-                <div class="row add"><i></i><i>12</i><code>}</code></div>
-                <div class="row add"><i></i><i>13</i><code></code></div>
-                <div class="row"><i>3</i><i>14</i><code><b class="k">data class</b> BacklogEntry(</code></div>
-                <div class="row"><i>4</i><i>15</i><code>    <b class="k">val</b> gameId: <b class="t">Long</b>,</code></div>
-                <div class="row del"><i>5</i><i></i><code>    <b class="k">val</b> status: <mark>String</mark>,</code></div>
-                <div class="row add"><i></i><i>16</i><code>    <b class="k">val</b> status: <mark>Status</mark>,</code></div>
-                <div class="row"><i>6</i><i>17</i><code>    <b class="k">val</b> addedAt: <b class="t">Long</b>,</code></div>
-                <div class="row"><i>7</i><i>18</i><code>)</code></div>
-              </div>
-            </div>
-            <div class="terminal" aria-hidden="true">
-              <p><span class="dim">$</span> difficode wait</p>
-              <p class="step"><b># Code review: changes requested</b></p>
-              <p class="step">## Open threads (2)</p>
-              <p class="step"><span class="ok">●</span> Both review threads are fixed.</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="film" id="film" aria-labelledby="film-title">
-        <div class="wrap">
-          <div class="film-text">
-            <h2 id="film-title">A review with Claude Code</h2>
-            <ol id="film-text">
-              <li>Claude changes a sample project and gives a link.</li>
-              <li>The change gets two comments in the browser.</li>
-              <li>Claude reads the review and fixes both.</li>
-            </ol>
-            <p class="note">The waiting is cut out.</p>
+            <p class="note">Needs Node 20.12 or newer and git.</p>
           </div>
           <div class="player">
-            <!-- The controls are for pages without JavaScript. site.js puts its two buttons in their place. -->
-            <video controls muted loop playsinline loading="lazy" preload="none" width="1200" height="750" poster="poster.webp" aria-labelledby="film-title" aria-describedby="film-text">
-              <source src="review.webm" type='video/webm; codecs="av01.0.08M.08"'>
-              <source src="review.mp4" type="video/mp4">
-              <a href="review.mp4">Download the video</a>
-            </video>
+            <!-- It starts on the review page, like the poster, and plays from the terminal in every later round.
+                 The controls are for pages without JavaScript. site.js puts its two buttons in their place. -->
+            <div class="screen">
+              <video controls muted loop playsinline preload="none" width="1200" height="750" poster="poster.webp" aria-label="A review with Claude Code" aria-describedby="film-text">
+                <source src="review.webm#t=6.8" type='video/webm; codecs="av01.0.08M.08"'>
+                <source src="review.mp4#t=6.8" type="video/mp4">
+                <a href="review.mp4">Download the video</a>
+              </video>
+            </div>
+            <p id="film-text">A review with Claude Code. The waiting is cut out.</p>
             <div class="player-buttons" hidden>
               <button type="button" id="play" aria-label="Play the recording">
                 <svg class="to-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.2 3.2v9.6L12.8 8Z"/></svg>

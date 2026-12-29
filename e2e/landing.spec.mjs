@@ -47,51 +47,37 @@ test('the theme follows the system until it is switched, and again after switchi
 /** Playwright's WebKit has no video decoder on every system. */
 const decodes = (page) => video(page).evaluate((v) => [...v.querySelectorAll('source')].some((s) => v.canPlayType(s.type) === 'probably' || (v.canPlayType(s.type) === 'maybe' && s.type === 'video/mp4')));
 
-/** Safari runs on macOS only. WebKit's builds for other systems ignore preload="none" and stop at the end of a loop. */
+/** Safari runs on macOS only. WebKit's builds for other systems stop at the end of a loop. */
 const notSafari = (browserName) => browserName === 'webkit' && process.platform !== 'darwin';
 
-test('the recording is fetched only once it is on screen', async ({ page, site, browserName }) => {
-  test.skip(notSafari(browserName), 'this WebKit loads videos differently from Safari');
-  const films = [];
-  page.on('request', (r) => /review\.(webm|mp4)/.test(r.url()) && films.push(r.url()));
-  await page.goto(site);
-  await expect(page.getByRole('heading', { name: 'A review with Claude Code' })).not.toBeInViewport();
-  await page.waitForLoadState('networkidle');
-  expect(films).toEqual([]);
-  await page.getByRole('link', { name: 'Watch a review' }).click();
-  await expect(video(page)).toBeInViewport({ ratio: 0.9 });
-  await expect.poll(() => films.length).toBeGreaterThan(0);
-});
-
-test('the recording loops on screen, rests off screen, and stays paused when asked', async ({ page, site, browserName }) => {
+test('the recording starts by itself on the review page, loops, and stays paused when asked', async ({ page, site, browserName }) => {
   test.skip(notSafari(browserName), 'this WebKit loops videos differently from Safari');
   await page.goto(site);
   test.skip(!(await decodes(page)), 'this browser cannot decode the recording');
   const paused = () => video(page).evaluate((v) => v.paused);
-  const top = () => page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+  const scroll = (to) => page.evaluate((top) => scrollTo({ top, behavior: 'instant' }), to);
   await expect(video(page)).not.toHaveAttribute('controls');
-  await video(page).scrollIntoViewIfNeeded();
-  await expect.poll(() => time(page)).toBeGreaterThan(0.2);
+  await expect.poll(() => time(page), 'it starts where the browser opens').toBeGreaterThan(6.9);
 
   await video(page).evaluate((v) => (v.currentTime = v.duration - 0.3));
   await expect.poll(() => time(page), 'it starts over').toBeLessThan(5);
   await expect.poll(paused, 'it keeps playing').toBe(false);
 
-  await top();
+  await scroll(5000);
   await expect.poll(paused, 'it rests off screen').toBe(true);
-  await video(page).scrollIntoViewIfNeeded();
+  await scroll(0);
   await expect.poll(paused, 'it goes on when it is back').toBe(false);
 
   await page.getByRole('button', { name: 'Pause the recording' }).click();
   await expect(page.getByRole('button', { name: 'Play the recording' })).toBeVisible();
-  await top();
-  await video(page).scrollIntoViewIfNeeded();
+  await scroll(5000);
+  await scroll(0);
   await page.waitForTimeout(400);
   expect(await paused(), 'a pause by hand lasts').toBe(true);
 });
 
-test('the link to the recording scrolls smoothly, or jumps with reduced motion', async ({ page, site, browserName }) => {
-  /** Every scroll position on the way from the top to the recording. */
+test('links in the page scroll smoothly, or jump with reduced motion', async ({ page, site, browserName }) => {
+  /** Every scroll position on the way from the top to the features. */
   const stops = async (reducedMotion) => {
     await page.emulateMedia({ reducedMotion });
     await page.goto(site);
@@ -100,9 +86,9 @@ test('the link to the recording scrolls smoothly, or jumps with reduced motion',
       addEventListener('scroll', () => window.stops.push(Math.round(scrollY)));
     });
     expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior)).toBe(reducedMotion === 'reduce' ? 'auto' : 'smooth');
-    await page.getByRole('link', { name: 'Watch a review' }).click();
+    await page.getByRole('link', { name: 'Features' }).click();
     // It stops under the header.
-    await expect.poll(() => page.evaluate(() => Math.abs(document.getElementById('film').getBoundingClientRect().top - document.querySelector('.bar').offsetHeight) < 2)).toBe(true);
+    await expect.poll(() => page.evaluate(() => Math.abs(document.getElementById('features').getBoundingClientRect().top - document.querySelector('.bar').offsetHeight) < 2)).toBe(true);
     return page.evaluate(() => new Set(window.stops).size);
   };
   const smooth = await stops('no-preference');
@@ -145,14 +131,13 @@ test('the agent instructions can be copied', async ({ page, site, browserName })
 test('with reduced motion the recording waits for a click', async ({ page, site }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(site);
-  await video(page).scrollIntoViewIfNeeded();
-  await expect(video(page)).toBeInViewport({ ratio: 0.9 });
+  await expect(page.locator('.screen')).toBeInViewport({ ratio: 0.9 });
   await page.waitForTimeout(700);
   expect(await video(page).evaluate((v) => v.paused)).toBe(true);
   expect(await time(page)).toBe(0);
   if (!(await decodes(page))) return;
   await page.getByRole('button', { name: 'Play the recording' }).click();
-  await expect.poll(() => time(page)).toBeGreaterThan(0.2);
+  await expect.poll(() => time(page)).toBeGreaterThan(6.9);
 });
 
 test.describe('without JavaScript', () => {
@@ -179,7 +164,7 @@ for (const [width, height] of [[320, 640], [390, 844], [768, 1024], [1024, 768],
     expect(size.wide).toBeLessThanOrEqual(0);
     for (const part of size.parts) expect(part).toBeGreaterThanOrEqual(size.room);
     expect(size.command, 'the install command is on the first screen').toBeLessThanOrEqual(height);
-    if (width >= 390) expect(size.parts.slice(0, 2)).toEqual([size.room, size.room]);
+    if (width >= 390) expect(size.parts[0], 'the first part fits the screen').toBe(size.room);
   });
 }
 
