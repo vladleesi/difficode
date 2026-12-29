@@ -1321,7 +1321,8 @@
     const undoButton = h('button', { class: 'btn primary', type: 'button', onclick: undo }, 'Undo');
     outboxActions(
       undoButton,
-      h('button', { class: 'btn', type: 'button', onclick: sendNow }, 'Send now'),
+      // The demo is a page of the website, so it stays open.
+      h('button', { class: 'btn', type: 'button', onclick: sendNow }, api.demo ? 'Send now' : 'Send now and close tab'),
       h('span', { class: 'hint' }, h('kbd', {}, MOD), ' ', h('kbd', {}, 'Z'), ' undoes'),
     );
     deadline = performance.now() + state.msLeft;
@@ -1374,7 +1375,6 @@
       const state = await api.send();
       if (state.phase === 'sent') {
         showSent(true);
-        // The demo is a page of the website, so it stays open.
         if (!api.demo) closeTab();
       } else leaveOutbox(state.error || 'The review was not sent.');
     } catch (err) {

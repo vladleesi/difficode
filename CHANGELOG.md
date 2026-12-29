@@ -8,7 +8,7 @@ Versions follow [Semantic Versioning](https://semver.org).
   console window opens, and saving a review no longer fails while `difficode wait` reads it.
 - Works in Safari and Firefox. In Safari, line numbers stay out of copied code, and "Delete for
   good?" goes back to "Delete" when you click elsewhere.
-- "Send now" sends the review without the 10-second wait and closes the tab.
+- "Send now and close tab" skips the 10-second wait.
 - One screen after submitting: it shows the whole review, with "Copy Markdown", and stays in place when
   the review is sent.
 - Undo no longer reports success when the review is already on its way to the agent.

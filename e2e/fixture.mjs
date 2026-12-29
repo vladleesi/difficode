@@ -39,7 +39,7 @@ export const test = base.extend({
     await expect.poll(() => run.stderr, { timeout: 15_000 }).toContain('/open/');
     await page.goto(/http:\S+/.exec(run.stderr)[0]);
     await expect(page.locator('.file')).toHaveCount(2);
-    // A tab with a history cannot close itself, so the tests can look at it after "Send now".
+    // A tab with a history cannot close itself, so the tests can look at it after sending.
     await page.evaluate(() => history.pushState(null, '', '/'));
 
     await use({ done });

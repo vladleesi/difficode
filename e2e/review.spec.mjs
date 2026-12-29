@@ -44,7 +44,7 @@ test('comment, reply, view, undo and send', async ({ page, review }) => {
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(page.locator('#outbox')).toBeHidden();
   await finish('Extract the rate.');
-  await page.getByRole('button', { name: 'Send now' }).click();
+  await page.getByRole('button', { name: 'Send now and close tab' }).click();
   await expect(page.getByRole('heading', { name: 'Review sent' })).toBeVisible();
 
   const { code, stdout } = await review.done;
@@ -90,7 +90,7 @@ test('the submitted review is shown in full, can be copied, and stays in place w
   } else await expect(copy).toBeVisible();
 
   const before = await sheet.boundingBox();
-  await page.getByRole('button', { name: 'Send now' }).click();
+  await page.getByRole('button', { name: 'Send now and close tab' }).click();
   await expect(page.getByRole('heading', { name: 'Review sent' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Undo' })).toBeHidden();
   expect(await sheet.boundingBox()).toEqual(before);
@@ -107,7 +107,7 @@ test.describe('when the countdown runs out', () => {
     await expect(page.getByRole('heading', { name: 'Review sent' })).toBeVisible();
     await expect(page.getByText('You can close this tab.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Close tab' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Send now' })).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Send now and close tab' })).toBeHidden();
     expect((await review.done).stdout).toContain('# Code review');
   });
 });
@@ -120,7 +120,7 @@ test('send now delivers the review, then closes the tab', async ({ page, review 
   await tab.locator('#finish').click();
   await tab.getByRole('button', { name: 'Submit review' }).click();
   const closed = tab.waitForEvent('close');
-  await tab.getByRole('button', { name: 'Send now' }).click();
+  await tab.getByRole('button', { name: 'Send now and close tab' }).click();
   await closed;
   const { code, stdout } = await review.done;
   expect(code).toBe(0);
@@ -130,7 +130,7 @@ test('send now delivers the review, then closes the tab', async ({ page, review 
 test('a tab the browser keeps open says that the review was sent', async ({ page, review }) => {
   await page.locator('#finish').click();
   await page.getByRole('button', { name: 'Submit review' }).click();
-  await page.getByRole('button', { name: 'Send now' }).click();
+  await page.getByRole('button', { name: 'Send now and close tab' }).click();
   await expect(page.getByText('Your browser kept this tab open')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Review sent' })).toBeVisible();
   expect((await review.done).stdout).toContain('# Code review');
