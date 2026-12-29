@@ -45,7 +45,7 @@ test('comment, reply, view, undo and send', async ({ page, review }) => {
   await expect(page.locator('#outbox')).toBeHidden();
   await finish('Extract the rate.');
   await page.getByRole('button', { name: 'Send now', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Sent to agent' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Review sent' })).toBeVisible();
 
   const { code, stdout } = await review.done;
   expect(code).toBe(0);
@@ -70,6 +70,35 @@ test('hidden lines open, and layout and theme are remembered', async ({ page, re
   expect(await theme()).not.toBe(before);
 });
 
+test('the submitted review is shown in full, can be copied, and stays in place when it is sent', async ({ page, review, browserName }) => {
+  const note = page.locator('.thread', { hasText: 'Is 20% right?' });
+  await note.locator('textarea').first().fill('Yes, for now.\nUse `RATE` later.');
+  await note.getByRole('button', { name: 'Reply' }).click();
+  await page.locator('#finish').click();
+  await page.locator('#summary').fill('One question.');
+  await page.getByRole('button', { name: 'Submit review' }).click();
+
+  const sheet = page.locator('.sent-review');
+  for (const text of ['Changes requested', '1 open thread · 0 of 2 files viewed', 'One question.', 'app.js line 31', 'Is 20% right?', 'Yes, for now.\nUse RATE later.']) {
+    await expect(sheet).toContainText(text, { useInnerText: true });
+  }
+  const copy = page.getByRole('button', { name: 'Copy Markdown' });
+  if (browserName === 'chromium') {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await copy.click();
+    await expect(sheet.getByRole('button', { name: 'Copied' })).toBeVisible();
+  } else await expect(copy).toBeVisible();
+
+  const before = await sheet.boundingBox();
+  await page.getByRole('button', { name: 'Send now', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Review sent' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Close tab' })).toBeVisible();
+  expect(await sheet.boundingBox()).toEqual(before);
+  const { stdout } = await review.done;
+  if (browserName === 'chromium') expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(stdout);
+});
+
 test('send now and close tab delivers the review, then closes the tab', async ({ page, review }) => {
   // Browsers only let a page close a tab that was opened with it, as a link in a terminal does.
   const opened = page.context().waitForEvent('page');
@@ -91,7 +120,7 @@ test('a tab the browser keeps open says that the review was sent', async ({ page
   await page.getByRole('button', { name: 'Submit review' }).click();
   await page.getByRole('button', { name: 'Send now and close tab' }).click();
   await expect(page.getByText('Your browser kept this tab open')).toBeVisible();
-  await expect(page.getByText('Sent to agent')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Review sent' })).toBeVisible();
   expect((await review.done).stdout).toContain('# Code review');
 });
 

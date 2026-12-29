@@ -113,9 +113,17 @@
         <h1 id="outbox-title" tabindex="-1"></h1>
         <p class="lead" id="outbox-lead" aria-live="polite"></p>
         <div class="actions" id="outbox-actions"></div>
-        <dl id="outbox-facts"></dl>
-        <p class="sent-summary text" id="outbox-summary"></p>
-        <ul class="sent-list" id="outbox-list"></ul>
+        <div class="sent-review">
+          <header>
+            <div>
+              <h2 id="outbox-verdict"></h2>
+              <p id="outbox-facts"></p>
+            </div>
+            <button class="btn" id="outbox-copy" type="button">Copy Markdown</button>
+          </header>
+          <div id="outbox-summary"></div>
+          <ul id="outbox-list"></ul>
+        </div>
       </div>
     </section>
 

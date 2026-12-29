@@ -29,10 +29,10 @@ for (const colorScheme of ['light', 'dark']) {
       expect(await problems(page), 'the finish dialog').toEqual([]);
       await page.getByRole('button', { name: 'Submit review' }).click();
       await expect(page.getByRole('heading', { name: 'Review submitted' })).toBeVisible();
-      expect(await problems(page), 'the undo screen').toEqual([]);
+      expect(await problems(page), 'the submitted review').toEqual([]);
       await page.getByRole('button', { name: 'Send now', exact: true }).click();
-      await expect(page.getByRole('heading', { name: 'Sent to agent' })).toBeVisible();
-      expect(await problems(page), 'the last screen').toEqual([]);
+      await expect(page.getByRole('heading', { name: 'Review sent' })).toBeVisible();
+      expect(await problems(page), 'the sent review').toEqual([]);
       await review.done;
     });
   });
