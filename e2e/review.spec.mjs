@@ -1,7 +1,7 @@
 // Drives the real command and the real page together, the way a reviewer uses them.
 import { expect, test } from './fixture.mjs';
 
-const file = (page, name) => page.locator(`.file[aria-label="${name}"]`);
+const file = (page, name) => page.locator(`.file[data-path="${name}"]`);
 const newLine = (page, n) => file(page, 'app.js').locator('td.num.add').getByRole('button', { name: `Comment on line ${n}`, exact: true });
 
 test('comment, reply, view, undo and send', async ({ page, review }) => {
@@ -170,4 +170,34 @@ test('a comment box opened near the bottom of the window is fully visible', asyn
   await page.keyboard.type('Visible.');
   await page.keyboard.press('Escape');
   await expect(page.locator('.composer')).toHaveCount(0);
+});
+
+test('the viewed checkbox works from the label and the keyboard, and keeps still when asked', async ({ page, review }) => {
+  void review;
+  const box = file(page, 'new.js').getByRole('checkbox', { name: 'Viewed' });
+  const tick = () => box.evaluate((el) => getComputedStyle(el, '::before').clipPath);
+  const moves = () => box.evaluate((el) => [getComputedStyle(el), getComputedStyle(el, '::before')].some((s) => parseFloat(s.transitionDuration) > 0));
+  const hidden = await tick();
+
+  await file(page, 'new.js').getByText('Viewed', { exact: true }).click();
+  await expect(box).toBeChecked();
+  await expect.poll(tick, 'the tick is drawn').not.toBe(hidden);
+  await box.press('Space');
+  await expect(box).not.toBeChecked();
+  await expect.poll(tick, 'and taken away').toBe(hidden);
+
+  expect(await moves()).toBe(true);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await moves()).toBe(false);
+});
+
+test('the top bar names the branch and what is compared, also when names are long', async ({ page, review }) => {
+  void review;
+  const where = page.locator('#where');
+  await expect(where).toHaveText(/ on main, HEAD to working tree$/);
+  await expect(where).toHaveAttribute('title', / on main, HEAD → working tree$/);
+  await where.evaluate((el) => (el.querySelector('.branch span').textContent = 'feature/'.repeat(30)));
+  const [line, actions] = await Promise.all([where.locator('.compare').boundingBox(), page.locator('.top-actions').boundingBox()]);
+  expect(line.x + line.width).toBeLessThanOrEqual(actions.x);
+  expect(line.width, 'the comparison is not squeezed away').toBeGreaterThan(100);
 });

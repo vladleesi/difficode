@@ -39,13 +39,16 @@
       label();
     });
 
+    var said = document.getElementById('said'); // read out by screen readers
     document.querySelectorAll('.copy').forEach(function (copy) {
       var source = document.getElementById(copy.getAttribute('data-copy'));
       copy.addEventListener('click', function () {
         function done(text) {
           copy.textContent = text;
+          said.textContent = text;
           setTimeout(function () {
             copy.textContent = 'Copy';
+            said.textContent = '';
           }, 1600);
         }
         function select() {

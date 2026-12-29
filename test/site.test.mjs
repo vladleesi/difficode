@@ -21,6 +21,29 @@ test('every local file the landing page and the readme name is there', async () 
   for (const name of linked) await access(at(name));
 });
 
+test('search engines and link previews get a complete and matching description', async () => {
+  const html = await readFile(at('site/index.html'), 'utf8');
+  const site = 'https://vladleesi.dev/difficode/';
+  const meta = (name) => new RegExp(`<meta (?:name|property)="${name}" content="([^"]*)"`).exec(html)?.[1];
+  assert.equal(/<link rel="canonical" href="([^"]*)"/.exec(html)[1], site);
+  assert.equal(meta('og:url'), site);
+  assert.equal(meta('og:description'), meta('description'));
+  assert.ok(/<title>([^<]*)</.exec(html)[1].length <= 60, 'longer titles are cut in results');
+  assert.ok(meta('description').length <= 160, 'longer descriptions are cut in results');
+  assert.equal(html.match(/<h1/g).length, 1);
+  assert.match(await readFile(at('site/sitemap.xml'), 'utf8'), new RegExp(`<loc>${site}</loc>`));
+
+  const data = JSON.parse(/<script type="application\/ld\+json">([^]*?)<\/script>/.exec(html)[1])['@graph'];
+  assert.deepEqual(data.map((item) => item['@type']), ['SoftwareApplication', 'WebPage', 'VideoObject']);
+  assert.equal(data[1].description, meta('description'));
+
+  const named = [...html.matchAll(/"https:\/\/vladleesi\.dev\/difficode\/([\w.-]+)"/g)].map((m) => m[1]);
+  assert.ok(named.includes('share.png') && named.includes('review.mp4'), named.join(' '));
+  for (const name of named) await access(at(`site/${name}`));
+  const picture = await readFile(at('site/share.png'));
+  assert.deepEqual([picture.readUInt32BE(16), picture.readUInt32BE(20)], [Number(meta('og:image:width')), Number(meta('og:image:height'))]);
+});
+
 test('the landing page and the readme give agents the same instructions', async () => {
   const readme = /```md\n([^]*?)```/.exec(await readFile(at('README.md'), 'utf8'))[1];
   const page = /id="agent-text">([^]*?)<\/p>/.exec(await readFile(at('site/index.html'), 'utf8'))[1];

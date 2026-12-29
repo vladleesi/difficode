@@ -4,14 +4,14 @@
   src: url("fonts/google-sans-flex-latin-wght-normal.woff2") format("woff2");
   font-weight: 1 1000;
   font-style: normal;
-  font-display: swap;
+  font-display: optional; /* shown text never changes; a late typeface waits for the next page */
 }
 @font-face {
   font-family: "JetBrains Mono";
   src: url("fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
   font-weight: 100 800;
   font-style: normal;
-  font-display: swap;
+  font-display: optional;
 }
 
 :root {
@@ -23,6 +23,7 @@
   --faint: #697066;
   --wash: #e4e8df;
   --mark: #ffd633;
+  --mark-edge: rgb(31 26 0 / 22%);
   --on-mark: #1f1a00;
   --focus: #171a16;
   --tile: #171a16;
@@ -48,6 +49,7 @@
   --soft: #a2aa9d;
   --faint: #858c81;
   --wash: #272b25;
+  --mark-edge: #ffd633;
   --focus: #ffd633;
   --tile: #2d322b;
   --add: #16301d;
@@ -69,6 +71,7 @@
     --faint: #858c81;
     --wash: #272b25;
     --focus: #ffd633;
+    --mark-edge: #ffd633;
     --tile: #2d322b;
     --add: #16301d;
     --add-num: #1b3d24;
@@ -628,22 +631,23 @@ h3 {
 .tick {
   display: grid;
   place-items: center;
-  inline-size: 1.05rem;
-  block-size: 1.05rem;
-  border-radius: 0.25rem;
+  inline-size: 1.15rem;
+  block-size: 1.15rem;
+  border-radius: 0.38rem;
   box-shadow: inset 0 0 0 1.5px var(--faint);
 }
 .read .tick {
-  background: var(--text);
-  box-shadow: none;
+  background: var(--mark);
+  box-shadow: inset 0 0 0 1.5px var(--mark-edge);
 }
 .read .tick::after {
   content: "";
-  inline-size: 0.3rem;
+  inline-size: 0.32rem;
   block-size: 0.6rem;
   margin-block-start: -0.12rem;
-  border: solid var(--sheet);
+  border: solid var(--on-mark);
   border-width: 0 2px 2px 0;
+  border-radius: 1px;
   rotate: 45deg;
 }
 .sent {
@@ -690,6 +694,23 @@ h3 {
 }
 .whole {
   white-space: nowrap;
+}
+.answers {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(2rem, 5vh, 3.5rem) clamp(2rem, 4vw, 4rem);
+  margin-block-start: clamp(1.8rem, 6vh, 3.5rem);
+}
+.answers p {
+  margin-block-start: 0.6rem;
+  color: var(--soft);
+  text-wrap: pretty;
+}
+.answers code {
+  padding: 0.1em 0.4em;
+  border-radius: 0.3rem;
+  background: var(--wash);
+  color: var(--text);
 }
 .papers {
   display: grid;
@@ -795,6 +816,9 @@ h3 {
   .facts {
     grid-template-columns: minmax(0, 1fr);
   }
+  .answers {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .card,
   .card.wide {
     grid-column: 1 / -1;
@@ -806,6 +830,9 @@ h3 {
   }
 }
 @media (max-width: 40rem) {
+  .answers {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .thread {
     margin-inline-start: 1rem;
   }
@@ -861,4 +888,12 @@ h3 {
   .player-buttons button {
     transition: none;
   }
+}
+/* For screen readers only */
+.unseen {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }

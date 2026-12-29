@@ -1,7 +1,7 @@
 {
   "name": "difficode",
-  "version": "0.2.0",
-  "description": "Local code review in the browser for changes made by a coding agent.",
+  "version": "0.2.1",
+  "description": "Local code review in the browser for changes made by an AI coding agent such as Claude Code or Codex.",
   "license": "MIT",
   "author": "Vladislav Kochetov",
   "homepage": "https://vladleesi.dev/difficode/",
@@ -12,9 +12,14 @@
   "keywords": [
     "code-review",
     "diff",
+    "diff-viewer",
     "git",
     "cli",
-    "coding-agent"
+    "ai",
+    "ai-code-review",
+    "coding-agent",
+    "claude-code",
+    "codex"
   ],
   "type": "module",
   "bin": {

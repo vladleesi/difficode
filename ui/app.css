@@ -13,6 +13,7 @@
   --line: #dde1d7; /* rules under file names */
   --mark: #ffd633; /* the highlighter */
   --mark-soft: #fff4bf;
+  --mark-edge: rgb(31 26 0 / 22%); /* around yellow shapes: progress, ticked boxes */
   --on-mark: #1f1a00;
   --focus: #171a16;
   --tile: #171a16;
@@ -33,8 +34,8 @@
   --n: #9a4a00;
   --c: #626a5e;
   --t: #6b5600;
-  --sans: "Google Sans Flex", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
-  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: "Google Sans Flex", "Sans stand-in", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --mono: "JetBrains Mono", "Mono stand-in", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --side-w: 300px;
 }
 :root[data-theme="dark"] {
@@ -48,6 +49,7 @@
   --line: #2d322b;
   --mark: #ffd633;
   --mark-soft: #3a3312;
+  --mark-edge: #ffd633;
   --on-mark: #1f1a00;
   --focus: #ffd633;
   --tile: #2d322b;
@@ -221,6 +223,15 @@ svg.i {
   grid-template-rows: 52px minmax(0, 1fr);
   block-size: 100dvh;
 }
+/* The empty page stays out of sight until the diff is there, so nothing moves on a refresh. A slow start shows it. */
+.app.loading {
+  animation: wait 0.4s step-end;
+}
+@keyframes wait {
+  from {
+    visibility: hidden;
+  }
+}
 .top {
   display: flex;
   align-items: center;
@@ -250,19 +261,56 @@ svg.i {
   fill: var(--mark);
 }
 .where {
+  position: relative;
+  display: flex;
   flex: 1;
+  align-items: center;
+  gap: 10px;
   min-inline-size: 0;
-  overflow: hidden;
   color: var(--soft);
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+.where b,
+.where .branch span,
+.where .compare {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .where b {
   color: var(--text);
-  font-weight: 560;
+  font-weight: 590;
 }
-.where code {
-  font-size: 12.5px;
+.where .branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-inline-size: 44px;
+  padding: 3px 9px 3px 6px;
+  border-radius: 7px;
+  background: var(--wash);
+  color: var(--text);
+}
+.where .i {
+  inline-size: 14px;
+  block-size: 14px;
+  color: var(--soft);
+}
+.where .compare {
+  flex-shrink: 0.2; /* long names give way first */
+}
+.where .compare .i {
+  margin-inline: 6px;
+  vertical-align: -2px;
+}
+.where .compare span {
+  color: var(--text);
+}
+.unseen {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 .top-actions {
   margin-inline-start: auto;
@@ -292,9 +340,7 @@ svg.i {
 }
 .segments i.on {
   background: var(--mark);
-}
-:root[data-theme="light"] .segments i.on {
-  box-shadow: inset 0 0 0 1px rgb(31 26 0 / 22%);
+  box-shadow: inset 0 0 0 1px var(--mark-edge);
 }
 .seg {
   display: flex;
@@ -309,11 +355,11 @@ svg.i {
   border-radius: 7px;
   background: none;
   color: var(--soft);
+  font-weight: 520; /* the same in both states, so choosing one moves nothing */
 }
 .seg button[aria-pressed="true"] {
   background: var(--sheet);
   color: var(--text);
-  font-weight: 560;
 }
 #theme .sun,
 :root[data-theme="dark"] #theme .moon {
@@ -345,17 +391,22 @@ svg.i {
   padding: 6px 8px 10px;
 }
 .tabs button {
+  position: relative;
   padding: 4px 0;
   border: 0;
   background: none;
   color: var(--soft);
   font-size: 15px;
-  box-shadow: inset 0 -3px 0 transparent;
+  font-weight: 560;
 }
 .tabs button[aria-selected="true"] {
   color: var(--text);
-  font-weight: 590;
-  box-shadow: inset 0 -3px 0 var(--mark);
+}
+.tabs button[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 3px solid var(--mark); /* a border also shows in high contrast mode */
 }
 .tabs small {
   margin-inline-start: 4px;
@@ -388,6 +439,7 @@ svg.i {
 }
 .tree .dir,
 .tree .leaf {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -574,6 +626,7 @@ main:focus {
   min-inline-size: 0;
   overflow: hidden;
   font-size: 14px;
+  font-weight: inherit;
   text-overflow: ellipsis;
   white-space: nowrap;
   direction: rtl; /* keep the file name visible when the path is cut */
@@ -627,11 +680,57 @@ main:focus {
 .viewed:hover {
   background: var(--wash);
 }
+/* Yellow like the progress bar it fills. The tick is drawn from left to right. */
 .viewed input {
-  inline-size: 15px;
-  block-size: 15px;
+  appearance: none;
+  display: grid;
+  place-content: center;
+  inline-size: 18px;
+  block-size: 18px;
   margin: 0;
-  accent-color: var(--text);
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1.5px var(--faint);
+  cursor: pointer;
+}
+.viewed input::before {
+  content: "";
+  inline-size: 12px;
+  block-size: 12px;
+  background: var(--on-mark);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 6.4 4.8 9.1 10 3.3'/%3E%3C/svg%3E") center / contain no-repeat;
+  clip-path: inset(0 100% 0 0);
+}
+.viewed:hover input {
+  box-shadow: inset 0 0 0 1.5px var(--text);
+}
+.viewed input:checked {
+  background: var(--mark);
+  box-shadow: inset 0 0 0 1.5px var(--mark-edge);
+}
+.viewed input:checked::before {
+  clip-path: inset(0);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .viewed input {
+    transition: background-color 0.2s, box-shadow 0.2s, scale 0.25s cubic-bezier(0.3, 1.6, 0.6, 1);
+  }
+  .viewed:active input {
+    scale: 0.86;
+  }
+  .viewed input::before {
+    transition: clip-path 0.12s;
+  }
+  .viewed input:checked::before {
+    transition: clip-path 0.26s 0.06s cubic-bezier(0.3, 0.7, 0.3, 1);
+  }
+}
+@media (forced-colors: active) {
+  .viewed input {
+    appearance: auto;
+  }
+  .viewed input::before {
+    content: none;
+  }
 }
 .file.collapsed .file-body {
   display: none;
@@ -938,8 +1037,10 @@ tr.trow td {
   white-space: nowrap;
 }
 textarea {
+  field-sizing: content; /* app.js does it where this is missing */
   display: block;
   inline-size: 100%;
+  min-inline-size: 0;
   min-block-size: 36px;
   padding: 8px 12px;
   border: 0;
@@ -958,6 +1059,7 @@ textarea:focus-visible {
   border-radius: 8px;
 }
 .composer {
+  scroll-margin-block: 8px;
   max-inline-size: 780px;
   padding-inline-start: 16px;
   box-shadow: inset 4px 0 0 var(--mark);
@@ -1001,7 +1103,12 @@ dialog {
   color: var(--text);
   box-shadow: var(--shadow);
 }
+dialog:modal {
+  overscroll-behavior: contain; /* the diff behind it stays where it is */
+}
 dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
   background: var(--backdrop);
 }
 dialog h2 {
@@ -1247,6 +1354,44 @@ legend {
   }
   .sent-review {
     padding: 18px 18px 22px;
+  }
+}
+/* Without a pointer that hovers, Edit and Delete are always there. */
+@media (hover: none) {
+  .comment .tools {
+    opacity: 1;
+  }
+}
+/* High contrast mode drops fills and shadows, so borders and the system's own highlight say the same. */
+@media (forced-colors: active) {
+  .btn:not(.quiet, .icon),
+  .seg,
+  .filter input,
+  textarea,
+  dialog,
+  .segments i {
+    border: 1px solid;
+  }
+  .thread,
+  .composer,
+  .said {
+    border-inline-start: 4px solid;
+  }
+  .seg button[aria-pressed="true"],
+  .tree .leaf[aria-current="true"],
+  .segments i.on,
+  .outbox .fuse,
+  td.sel {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+  .tree .leaf[aria-current="true"] *,
+  td.sel * {
+    color: inherit;
+  }
+  .code .x {
+    text-decoration: underline;
   }
 }
 /* A finger needs taller lines than a mouse does. */
