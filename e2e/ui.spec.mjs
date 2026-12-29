@@ -1,0 +1,70 @@
+// Checks every screen of the review page for accessibility and for content that does not fit.
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test } from './fixture.mjs';
+
+/** Breaks of WCAG 2.2 A and AA on the page as it is now, one readable line each. */
+async function problems(page, { dense = true } = {}) {
+  // Short transitions blend colours, so they finish first.
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect.getTiming().duration < 1000).map((a) => a.finished.catch(() => {}))));
+  const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+  // With a mouse, code lines are 20px tall and so are the line numbers; `c` and Tab reach a comment too.
+  const wanted = (v, n) => !(dense && v.id === 'target-size' && /Comment on line/.test(n.html));
+  return violations.flatMap((v) => v.nodes.filter((n) => wanted(v, n)).map((n) => `${v.id}: ${n.target.join(' ')} ${n.failureSummary.split('\n')[1]?.trim() ?? ''}`));
+}
+
+for (const colorScheme of ['light', 'dark']) {
+  test.describe(colorScheme, () => {
+    test.use({ colorScheme });
+    test('every screen passes the accessibility rules', async ({ page, review }) => {
+      expect(await problems(page), 'the diff').toEqual([]);
+
+      await page.keyboard.press('c');
+      await page.keyboard.type('Rename this.');
+      expect(await problems(page), 'a comment being written').toEqual([]);
+      await page.keyboard.press('ControlOrMeta+Enter');
+      await page.getByRole('button', { name: 'Split' }).click();
+      expect(await problems(page), 'the split layout with a comment').toEqual([]);
+
+      await page.locator('#finish').click();
+      expect(await problems(page), 'the finish dialog').toEqual([]);
+      await page.getByRole('button', { name: 'Submit review' }).click();
+      await expect(page.getByRole('heading', { name: 'Review submitted' })).toBeVisible();
+      expect(await problems(page), 'the undo screen').toEqual([]);
+      await page.getByRole('button', { name: 'Send now', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Sent to agent' })).toBeVisible();
+      expect(await problems(page), 'the last screen').toEqual([]);
+      await review.done;
+    });
+  });
+}
+
+test.describe('with a finger', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test('line numbers are large enough to tap', async ({ page, review, browserName }) => {
+    const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
+    test.skip(!coarse, `${browserName} does not report a finger here`);
+    expect(await problems(page, { dense: false })).toEqual([]);
+  });
+});
+
+for (const [width, height] of [[375, 667], [768, 1024], [1440, 900]]) {
+  test(`nothing is cut off at ${width} by ${height}`, async ({ page, review }) => {
+    await page.setViewportSize({ width, height });
+    const fits = async (what) => {
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(wide, `${what} scrolls sideways`).toBeLessThanOrEqual(0);
+    };
+    await fits('the diff');
+    await expect(page.locator('#finish')).toBeInViewport({ ratio: 1 });
+    await page.locator('#finish').click();
+    await fits('the finish dialog');
+    await expect(page.getByRole('button', { name: 'Submit review' })).toBeInViewport({ ratio: 1 });
+    await page.getByRole('button', { name: 'Submit review' }).click();
+    await fits('the undo screen');
+    for (const name of ['Undo', 'Send now', 'Send now and close tab']) {
+      await expect(page.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
+    }
+    await page.getByRole('button', { name: 'Send now', exact: true }).click();
+    await review.done;
+  });
+}

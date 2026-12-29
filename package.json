@@ -27,12 +27,15 @@
   ],
   "scripts": {
     "test": "node --test",
-    "test:browser": "playwright test"
+    "coverage": "node --test --experimental-test-coverage --test-coverage-lines=97 --test-coverage-branches=85 --test-coverage-functions=90",
+    "test:browser": "playwright test",
+    "site": "node scripts/serve-site.mjs"
   },
   "engines": {
     "node": ">=20.12"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.66.1"
   },
   "private": true

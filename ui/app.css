@@ -8,7 +8,7 @@
   --sheet: #fcfdfb; /* the diff */
   --text: #171a16; /* reading */
   --soft: #5a6257; /* paths, meta, line numbers on hover */
-  --faint: #8d9589; /* line numbers */
+  --faint: #697066; /* line numbers */
   --wash: #e4e8df; /* fills: inputs, hover, inline code */
   --line: #dde1d7; /* rules under file names */
   --mark: #ffd633; /* the highlighter */
@@ -20,11 +20,11 @@
   --add: #e3f5e5;
   --add-num: #cfecd3;
   --add-strong: #a9dfb3;
-  --add-ink: #1a7a36;
+  --add-ink: #197333;
   --del: #fce8e6;
   --del-num: #f8d4d0;
   --del-strong: #f2b0aa;
-  --del-ink: #b93227;
+  --del-ink: #ae2f25;
   --shadow: 0 24px 70px rgb(23 26 22 / 22%);
   --backdrop: rgb(23 26 22 / 28%);
   /* Syntax */
@@ -43,7 +43,7 @@
   --sheet: #1b1e1a;
   --text: #e8ebe3;
   --soft: #a2aa9d;
-  --faint: #6d7569;
+  --faint: #858c81;
   --wash: #272b25;
   --line: #2d322b;
   --mark: #ffd633;
@@ -687,7 +687,7 @@ td.num > span {
   background: none;
   color: inherit;
   font: inherit;
-  line-height: 20px;
+  line-height: inherit;
   text-align: end;
 }
 .ln::before {
@@ -1196,6 +1196,18 @@ legend {
   .file-threads,
   .file-msg {
     padding-inline: 14px;
+  }
+}
+@media (max-width: 520px) {
+  .segments,
+  #help-open {
+    display: none;
+  }
+}
+/* A finger needs taller lines than a mouse does. */
+@media (pointer: coarse) {
+  table.diff {
+    line-height: 24px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
