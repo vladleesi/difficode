@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -39,7 +39,7 @@ before(async () => {
   await symlink('/etc/hosts', path.join(repo, 'fresh/link'));
   git('add', '-A', 'src');
 });
-after(() => rm(repo, { recursive: true, force: true }));
+after(() => rm(repo, { recursive: true, force: true, maxRetries: 10 }));
 
 test('working tree against HEAD: every kind of change, untracked files included', async () => {
   const { model, readNewSide, gitDir } = await collect(path.join(repo, 'src'));
@@ -54,7 +54,9 @@ test('working tree against HEAD: every kind of change, untracked files included'
   assert.deepEqual([by['fresh/файл.txt'].status, by['fresh/файл.txt'].untracked], ['added', true]);
   assert.deepEqual(by['fresh/файл.txt'].hunks[0].rows, [{ t: 'add', n: 1, s: 'no newline at end', noEol: true }]);
   assert.equal(by['fresh/blob.bin'].binary, true);
-  assert.deepEqual(by['fresh/link'].hunks[0].rows[0].s, '/etc/hosts', 'a symlink shows its target, not the target file');
+  // Windows stores the target with its own separators.
+  const target = process.platform === 'win32' ? await readlink(path.join(repo, 'fresh/link')) : '/etc/hosts';
+  assert.deepEqual(by['fresh/link'].hunks[0].rows[0].s, target, 'a symlink shows its target, not the target file');
   assert.equal(model.additions, model.files.reduce((sum, f) => sum + f.additions, 0));
 
   const lines = await readNewSide('src/keep.txt');

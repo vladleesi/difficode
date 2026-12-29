@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import { access, readFile } from 'node:fs/promises';
+import http from 'node:http';
+import { test } from 'node:test';
+import { serveSite } from '../scripts/serve-site.mjs';
+
+const at = (name) => new URL(`../${name}`, import.meta.url);
+
+test('every local file the landing page and the readme name is there', async () => {
+  const html = await readFile(at('site/index.html'), 'utf8');
+  const used = [...html.matchAll(/(?:src|href|poster)="([^"#:]+)(?:#[^"]*)?"/g)].map((m) => m[1]).filter((name) => name !== './');
+  assert.ok(used.includes('review.webm') && used.includes('poster.webp'), used.join(' '));
+  for (const name of used) await access(at(`site/${name}`));
+
+  const css = await readFile(at('site/site.css'), 'utf8');
+  for (const [, name] of css.matchAll(/url\("([^"]+)"\)/g)) await access(at(`site/${name}`));
+
+  const readme = await readFile(at('README.md'), 'utf8');
+  const linked = [...readme.matchAll(/\]\(([^)#:]+)\)|src="([^":]+)"/g)].map((m) => m[1] ?? m[2]);
+  assert.ok(linked.includes('docs/review.webp') && linked.includes('site/mark.svg'), linked.join(' '));
+  for (const name of linked) await access(at(name));
+});
+
+test('the landing page and the readme give agents the same instructions', async () => {
+  const readme = /```md\n([^]*?)```/.exec(await readFile(at('README.md'), 'utf8'))[1];
+  const page = /id="agent-text">([^]*?)<\/p>/.exec(await readFile(at('site/index.html'), 'utf8'))[1];
+  assert.equal(page, readme.trim().replace(/\s+/g, ' '));
+});
+
+test('the local site server sends pages and video ranges, and nothing outside the site', async () => {
+  const server = await serveSite();
+  const { port } = server.address();
+  const get = (url, headers) => fetch(`http://127.0.0.1:${port}${url}`, { headers });
+  try {
+    const page = await get('/');
+    assert.equal(page.headers.get('content-type'), 'text/html; charset=utf-8');
+    assert.match(await page.text(), /<h1>/);
+
+    const { length } = await readFile(at('site/review.mp4'));
+    const part = await get('/review.mp4', { Range: 'bytes=0-1' });
+    assert.deepEqual([part.status, part.headers.get('content-range')], [206, `bytes 0-1/${length}`]);
+    assert.equal((await part.arrayBuffer()).byteLength, 2);
+    assert.equal((await get('/review.mp4', { Range: `bytes=${length}-` })).status, 416);
+    assert.equal((await fetch(`http://127.0.0.1:${port}/review.mp4`, { method: 'HEAD' })).headers.get('content-length'), String(length));
+
+    assert.equal((await get('/none.html')).status, 404);
+    assert.equal((await get('/%E0%A4%A')).status, 400);
+    // fetch tidies "..", so this one is sent as it is.
+    const outside = await new Promise((resolve) => http.get({ port, host: '127.0.0.1', path: '/..%2fpackage.json' }, (res) => resolve(res.resume().statusCode)));
+    assert.equal(outside, 404);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});

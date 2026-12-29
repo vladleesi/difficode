@@ -2,7 +2,7 @@
 
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { openSync } from 'node:fs';
+import { appendFileSync, openSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -117,6 +117,44 @@ function openInBrowser(url) {
   child.unref();
 }
 
+/**
+ * Starts this command again as a background process that outlives this one. On Windows a child also
+ * inherits the pipes of the shell above it, and a caller that reads those, such as an agent, would
+ * wait until the review ends. Start-Process goes through the Windows shell, which passes none on.
+ */
+function startBackground(args, logFile) {
+  if (process.platform !== 'win32') {
+    const out = openSync(logFile, 'a');
+    return spawn(process.execPath, [ENTRY, ...args], { detached: true, stdio: ['ignore', out, out] });
+  }
+  const powershell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = "Start-Process -WindowStyle Hidden -FilePath $env:DIFFICODE_NODE -ArgumentList ('\"' + $env:DIFFICODE_ENTRY + '\"')";
+  return spawn(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {
+    stdio: 'ignore',
+    windowsHide: true,
+    // The arguments travel in the environment, so no shell gets to reinterpret them.
+    env: {
+      ...process.env,
+      DIFFICODE_NODE: process.execPath,
+      DIFFICODE_ENTRY: ENTRY,
+      DIFFICODE_BACKGROUND: JSON.stringify({ args, logFile }),
+    },
+  });
+}
+
+/** The arguments of a process started by `startBackground` on Windows, whose messages go to the log. */
+function backgroundArgs() {
+  const raw = process.env.DIFFICODE_BACKGROUND;
+  if (!raw) return null;
+  delete process.env.DIFFICODE_BACKGROUND;
+  const { args, logFile } = JSON.parse(raw);
+  process.stderr.write = (text) => {
+    appendFileSync(logFile, text);
+    return true;
+  };
+  return args;
+}
+
 async function readAgentInput(values, model) {
   let summary = values.summary ?? '';
   if (summary.startsWith('@')) {
@@ -174,13 +212,9 @@ async function review(argv, values, positionals) {
   if (values.detach) {
     const nonce = randomBytes(6).toString('hex');
     await mkdir(store.dir, { recursive: true });
-    const out = openSync(store.path('server.log'), 'a');
     const args = argv.filter((a) => a !== '--detach');
-    const child = spawn(process.execPath, [ENTRY, ...args, `--child=${nonce}`], {
-      cwd: process.cwd(),
-      detached: true,
-      stdio: ['ignore', out, out],
-    });
+    const child = startBackground([...args, `--child=${nonce}`], store.path('server.log'));
+    child.on('error', (err) => log(`could not start the background session: ${err.message}`));
     child.unref();
     for (let i = 0; i < 300; i++) {
       await sleep(50);
@@ -191,7 +225,8 @@ async function review(argv, values, positionals) {
         log('give this link to the reviewer, then run `difficode wait` for the review.');
         return EXIT.ok;
       }
-      if (child.exitCode !== null) break;
+      // On Windows the starter exits with 0 as soon as the session is running.
+      if (child.exitCode !== null && (child.exitCode !== 0 || process.platform !== 'win32')) break;
     }
     log(`the background session did not start. See ${store.path('server.log')}.`);
     return EXIT.noSession;
@@ -283,7 +318,8 @@ async function stop() {
   return stopped ? EXIT.ok : EXIT.noSession;
 }
 
-export async function main(argv) {
+export async function main(commandLine) {
+  const argv = backgroundArgs() ?? commandLine;
   try {
     let parsed;
     try {

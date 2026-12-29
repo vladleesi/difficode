@@ -1,0 +1,56 @@
+// A repository under review by the real command, opened in the real page.
+import { expect, test as base } from '@playwright/test';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const BIN = fileURLToPath(new URL('../bin/difficode.mjs', import.meta.url));
+const lines = (change = {}) => Array.from({ length: 60 }, (_, i) => change[i + 1] ?? `const n${i + 1} = ${i + 1};`).join('\n') + '\n';
+
+export const test = base.extend({
+  /** How long a submitted review can be taken back. */
+  undoSeconds: ['10', { option: true }],
+  /** A repository with two changed files, reviewed by a running `difficode`. */
+  review: async ({ page, undoSeconds }, use) => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), 'difficode-e2e-'));
+    const repo = path.join(tmp, 'shop');
+    const git = (...args) =>
+      execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: repo });
+    execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+    await writeFile(path.join(repo, 'app.js'), lines());
+    git('add', '-A');
+    git('commit', '-q', '-m', 'base');
+    await writeFile(path.join(repo, 'app.js'), lines({ 30: 'const total = sum(30);', 31: 'const tax = total * 0.2; // see "rates"' }));
+    await writeFile(path.join(repo, 'new.js'), 'export const added = true;\n');
+    const notes = path.join(tmp, 'notes.json');
+    await writeFile(notes, JSON.stringify([{ path: 'app.js', line: 31, body: 'Is 20% right?' }]));
+
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
+
+    const child = spawn(process.execPath, [BIN, '--port', '0', '--undo', undoSeconds, '--summary', 'Adds tax.', '--notes', notes], { cwd: repo });
+    const run = { stdout: '', stderr: '' };
+    child.stdout.setEncoding('utf8').on('data', (s) => (run.stdout += s));
+    child.stderr.setEncoding('utf8').on('data', (s) => (run.stderr += s));
+    const done = new Promise((resolve) => child.on('close', (code) => resolve({ code, ...run })));
+    await expect.poll(() => run.stderr, { timeout: 15_000 }).toContain('/open/');
+    await page.goto(/http:\S+/.exec(run.stderr)[0]);
+    await expect(page.locator('.file')).toHaveCount(2);
+    // A tab with a history cannot close itself, so the tests can look at it after sending.
+    await page.evaluate(() => history.pushState(null, '', '/'));
+
+    await use({ done });
+
+    // Taken before the server stops: a draft save still on its way would fail after that.
+    const logged = [...errors];
+    child.kill();
+    await done;
+    await rm(tmp, { recursive: true, force: true, maxRetries: 10 });
+    expect(logged, 'the page logged no errors').toEqual([]);
+  },
+});
+
+export { expect };

@@ -15,7 +15,7 @@
   const STEP = 20; // lines revealed per click on a long gap
   const SMALL_GAP = 40; // gaps up to this size open in one click
   const HEAVY_ROWS = 1500; // larger diffs start collapsed
-  const VERDICT_LABEL = { approve: 'Approve', changes: 'Request changes', comment: 'Comment' };
+  const SENT_LABEL = { approve: 'Approved', changes: 'Changes requested', comment: 'Comments only' };
 
   /** Creates an element. `class`, `dataset` and `on*` are special; true/false toggle an attribute. */
   function h(tag, attrs, ...kids) {
@@ -350,7 +350,12 @@
     if (S.focus) {
       const el = document.querySelector(S.focus);
       S.focus = null;
-      if (el) el.focus({ preventScroll: true });
+      if (el) {
+        el.focus({ preventScroll: true });
+        // A comment on a line near the bottom would otherwise open below the fold.
+        const box = el.closest('.composer');
+        if (box) box.scrollIntoView({ block: 'nearest' });
+      }
     }
   }
 
@@ -374,13 +379,20 @@
           type: 'button',
           onclick: (e) => {
             // Two clicks: the first one arms the button, so a slip does not lose a comment.
-            if (e.currentTarget.dataset.armed) return removeComment(t, c);
-            e.currentTarget.dataset.armed = '1';
-            e.currentTarget.textContent = 'Delete for good?';
-          },
-          onblur: (e) => {
-            delete e.currentTarget.dataset.armed;
-            e.currentTarget.textContent = 'Delete';
+            const button = e.currentTarget;
+            if (button.dataset.armed) return removeComment(t, c);
+            button.dataset.armed = '1';
+            button.textContent = 'Delete for good?';
+            // Not `blur`: Safari does not focus a clicked button, and blurs a focused one before its click.
+            const armed = new AbortController();
+            const disarm = (event) => {
+              if (button.contains(event.target)) return;
+              armed.abort();
+              delete button.dataset.armed;
+              button.textContent = 'Delete';
+            };
+            document.addEventListener('pointerdown', disarm, { signal: armed.signal });
+            document.addEventListener('focusin', disarm, { signal: armed.signal });
           },
         }, 'Delete'),
       );
@@ -1261,29 +1273,42 @@
   let deadline = 0;
   let fuse = null;
 
-  function outboxRecap() {
+  /** The review as the agent gets it: open threads first, every comment in full. */
+  function outboxReview() {
     const total = S.files.length;
     const viewed = S.files.filter((f) => S.viewed.has(f.path)).length;
-    const sent = S.threads.filter(mine);
-    const fact = (name, value) => [h('dt', {}, name), h('dd', {}, value)];
-    $('outbox-facts').replaceChildren(
-      ...fact('Verdict', VERDICT_LABEL[S.verdict] || VERDICT_LABEL.comment),
-      ...fact('Threads', sent.length ? `${sent.length}, ${sent.filter((t) => !t.resolved).length} open` : 'None'),
-      ...fact('Files viewed', `${viewed} of ${total}`),
-    );
-    $('outbox-summary').textContent = S.summary.trim();
+    const sent = S.threads.filter(mine).sort((a, b) => Boolean(a.resolved) - Boolean(b.resolved));
+    const resolved = sent.filter((t) => t.resolved).length;
+    const unanswered = S.threads.length - sent.length;
+    $('outbox-verdict').textContent = SENT_LABEL[S.verdict] || SENT_LABEL.comment;
+    $('outbox-facts').textContent = [
+      sent.length > resolved || !sent.length ? plural(sent.length - resolved, 'open thread') : '',
+      resolved ? `${resolved} resolved` : '',
+      `${viewed} of ${plural(total, 'file')} viewed`,
+      unanswered ? `${plural(unanswered, 'agent note')} without a reply` : '',
+    ].filter(Boolean).join(' · ');
+    $('outbox-summary').replaceChildren(...(S.summary.trim() ? [richText(S.summary.trim())] : []));
     $('outbox-list').replaceChildren(
-      ...sent.map((t) =>
-        h('li', {},
-          h('span', { class: 'at' }, t.path ? `${t.path}, ${lineLabel(t)}` : 'General'),
-          h('span', {}, t.comments.filter((c) => c.author === 'you').pop().body.split('\n')[0]),
-        ),
-      ),
+      ...sent.map((t) => {
+        const cut = t.path ? t.path.lastIndexOf('/') + 1 : 0;
+        return h('li', {},
+          h('p', { class: 'at' },
+            t.path ? [t.path.slice(0, cut), h('b', {}, t.path.slice(cut)), ` ${lineLabel(t)}`] : 'General',
+            t.resolved ? h('span', { class: 'tag' }, 'Resolved') : null,
+          ),
+          ...t.comments.map((c) =>
+            h('div', { class: `said ${c.author}` }, h('span', { class: 'who' }, c.author === 'agent' ? 'Agent' : 'You'), richText(c.body)),
+          ),
+        );
+      }),
     );
+    const copy = $('outbox-copy');
+    copy.hidden = !S.markdown;
+    copy.textContent = 'Copy Markdown';
   }
 
   function outboxActions(...buttons) {
-    $('outbox-actions').replaceChildren(...buttons);
+    $('outbox-actions').replaceChildren(...buttons.filter(Boolean));
   }
 
   function enterOutbox(state) {
@@ -1292,11 +1317,12 @@
     $('app').inert = true;
     $('outbox').hidden = false;
     $('outbox-title').textContent = 'Review submitted';
-    outboxRecap();
+    outboxReview();
     const undoButton = h('button', { class: 'btn primary', type: 'button', onclick: undo }, 'Undo');
     outboxActions(
       undoButton,
-      h('button', { class: 'btn', type: 'button', onclick: sendNow }, 'Send now'),
+      // The demo is a page of the website, so it stays open.
+      h('button', { class: 'btn', type: 'button', onclick: sendNow }, api.demo ? 'Send now' : 'Send now and close tab'),
       h('span', { class: 'hint' }, h('kbd', {}, MOD), ' ', h('kbd', {}, 'Z'), ' undoes'),
     );
     deadline = performance.now() + state.msLeft;
@@ -1341,17 +1367,29 @@
     }
   }
 
+  /** Sends without the wait and closes the tab. After the countdown the tab stays, as nobody asked to close it. */
   async function sendNow() {
     if (S.phase !== 'submitted') return;
     clearInterval(ticker);
     try {
       const state = await api.send();
-      if (state.phase === 'sent') showSent(true);
-      else leaveOutbox(state.error || 'The review was not sent.');
+      if (state.phase === 'sent') {
+        showSent(true);
+        if (!api.demo) closeTab();
+      } else leaveOutbox(state.error || 'The review was not sent.');
     } catch (err) {
       if (err.offline) showSent(false);
       else leaveOutbox(err.message);
     }
+  }
+
+  /** Browsers refuse this when the tab has been used for other pages before. */
+  function closeTab() {
+    window.close();
+    setTimeout(() => {
+      $('outbox-lead').textContent = "It is in your agent's terminal. Your browser kept this tab open, so close it yourself.";
+      outboxActions();
+    }, 300);
   }
 
   async function confirmSent(attempt) {
@@ -1368,35 +1406,33 @@
     }
   }
 
+  /** The same screen: only the status and the buttons change. */
   function showSent(confirmed) {
     clearInterval(ticker);
     S.phase = 'sent';
     $('fuse').hidden = true;
-    $('outbox-title').textContent = confirmed ? 'Sent to agent' : 'Delivery not confirmed';
+    $('outbox-title').textContent = confirmed ? 'Review sent' : 'Delivery not confirmed';
     $('outbox-lead').textContent = api.demo
       ? 'This is the demo with sample data, so nothing left this page.'
       : confirmed
-      ? "The review is in your agent's terminal. You can close this tab."
-      : 'difficode stopped answering before it confirmed the review. Check the terminal where it runs, or copy the review and paste it to the agent.';
-    const copy = h('button', {
-      class: 'btn',
-      type: 'button',
-      onclick: async () => {
-        try {
-          await navigator.clipboard.writeText(S.markdown);
-          copy.textContent = 'Copied';
-        } catch (_) {
-          copy.textContent = 'Copying is blocked in this browser';
-        }
-      },
-    }, 'Copy review as Markdown');
-    outboxActions(S.markdown ? copy : null);
+      ? "It is in your agent's terminal. You can close this tab."
+      : 'difficode stopped answering before it confirmed the review. Check the terminal where it runs, or copy the review below and paste it to the agent.';
+    outboxActions(confirmed && !api.demo ? h('button', { class: 'btn', type: 'button', onclick: closeTab }, 'Close tab') : null);
     $('outbox-title').focus();
   }
 
   // --- Events ---------------------------------------------------------------------------------
 
   $('finish').addEventListener('click', openFinish);
+  $('outbox-copy').addEventListener('click', async (e) => {
+    const button = e.currentTarget;
+    try {
+      await navigator.clipboard.writeText(S.markdown);
+      button.textContent = 'Copied';
+    } catch (_) {
+      button.textContent = 'Copying is blocked in this browser';
+    }
+  });
   $('finish-cancel').addEventListener('click', () => finishDialog.close());
   $('finish-form').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -1584,7 +1620,7 @@
       S.markdown = data.markdown || '';
       $('app').inert = true;
       $('outbox').hidden = false;
-      outboxRecap();
+      outboxReview();
       showSent(true);
     }
   }

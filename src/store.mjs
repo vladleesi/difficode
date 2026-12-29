@@ -3,6 +3,24 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+// Windows refuses to replace a file while another process, such as `difficode wait`, is reading it.
+const BUSY = new Set(['EPERM', 'EACCES', 'EBUSY']);
+async function replace(from, to) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await rename(from, to);
+    } catch (err) {
+      if (attempt === 40 || !BUSY.has(err.code)) {
+        await rm(from, { force: true });
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+}
+
+let writes = 0;
+
 export function openStore(gitDir) {
   const dir = path.join(gitDir, 'difficode');
   const at = (name) => path.join(dir, name);
@@ -23,9 +41,9 @@ export function openStore(gitDir) {
     /** Writes through a temporary file so a reader never sees half a file. */
     async write(name, content) {
       await mkdir(dir, { recursive: true });
-      const tmp = at(`.${name}.${process.pid}.tmp`);
+      const tmp = at(`.${name}.${process.pid}.${++writes}.tmp`);
       await writeFile(tmp, typeof content === 'string' ? content : `${JSON.stringify(content, null, 2)}\n`);
-      await rename(tmp, at(name));
+      await replace(tmp, at(name));
     },
     async remove(name) {
       await rm(at(name), { force: true });

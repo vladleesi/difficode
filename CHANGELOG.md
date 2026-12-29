@@ -1,0 +1,25 @@
+# Changelog
+
+Versions follow [Semantic Versioning](https://semver.org).
+
+## 0.2.0
+
+- Works on Windows. In PowerShell, `difficode --detach` returns once it has printed the link, no
+  console window opens, and saving a review no longer fails while `difficode wait` reads it.
+- Works in Safari and Firefox. In Safari, line numbers stay out of copied code, and "Delete for
+  good?" goes back to "Delete" when you click elsewhere.
+- "Send now and close tab" skips the 10-second wait.
+- One screen after submitting: it shows the whole review, with "Copy Markdown", and stays in place when
+  the review is sent.
+- Undo no longer reports success when the review is already on its way to the agent.
+- A comment box opened near the bottom of the window scrolls into view.
+- Line numbers, code comments, changed words and small labels are easier to read in both themes. The page fits a phone screen,
+  and code lines are tall enough to tap there.
+- Licensed under MIT.
+- On npm: `npm install -g difficode` installs the last release. The old command, straight from GitHub,
+  fails with npm 12.
+- Each release has a package to install a fixed version from.
+
+## 0.1.0
+
+- First version: review a change in the browser and get the review back in the terminal.

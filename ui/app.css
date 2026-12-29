@@ -8,7 +8,7 @@
   --sheet: #fcfdfb; /* the diff */
   --text: #171a16; /* reading */
   --soft: #5a6257; /* paths, meta, line numbers on hover */
-  --faint: #8d9589; /* line numbers */
+  --faint: #697066; /* line numbers */
   --wash: #e4e8df; /* fills: inputs, hover, inline code */
   --line: #dde1d7; /* rules under file names */
   --mark: #ffd633; /* the highlighter */
@@ -16,22 +16,22 @@
   --on-mark: #1f1a00;
   --focus: #171a16;
   --tile: #171a16;
-  --tile-bar: #8b9386;
+  --tile-bar: #9aa295;
   --add: #e3f5e5;
   --add-num: #cfecd3;
   --add-strong: #a9dfb3;
-  --add-ink: #1a7a36;
+  --add-ink: #197333;
   --del: #fce8e6;
   --del-num: #f8d4d0;
   --del-strong: #f2b0aa;
-  --del-ink: #b93227;
+  --del-ink: #ae2f25;
   --shadow: 0 24px 70px rgb(23 26 22 / 22%);
   --backdrop: rgb(23 26 22 / 28%);
   /* Syntax */
   --k: #8a2c7a;
   --s: #0b6e66;
   --n: #9a4a00;
-  --c: #7a8276;
+  --c: #626a5e;
   --t: #6b5600;
   --sans: "Google Sans Flex", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -43,7 +43,7 @@
   --sheet: #1b1e1a;
   --text: #e8ebe3;
   --soft: #a2aa9d;
-  --faint: #6d7569;
+  --faint: #858c81;
   --wash: #272b25;
   --line: #2d322b;
   --mark: #ffd633;
@@ -51,7 +51,7 @@
   --on-mark: #1f1a00;
   --focus: #ffd633;
   --tile: #2d322b;
-  --tile-bar: #8b9386;
+  --tile-bar: #9aa295;
   --add: #16301d;
   --add-num: #1b3d24;
   --add-strong: #256237;
@@ -65,7 +65,7 @@
   --k: #e3a6d8;
   --s: #7fd6c8;
   --n: #f2b27a;
-  --c: #7e877a;
+  --c: #98a194;
   --t: #e6cf7a;
 }
 
@@ -621,6 +621,7 @@ main:focus {
   padding: 0 10px;
   border-radius: 8px;
   cursor: pointer;
+  -webkit-user-select: none; /* Safari */
   user-select: none;
 }
 .viewed:hover {
@@ -668,6 +669,7 @@ td {
 td.num {
   color: var(--faint);
   text-align: end;
+  -webkit-user-select: none; /* Safari */
   user-select: none;
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
@@ -685,7 +687,7 @@ td.num > span {
   background: none;
   color: inherit;
   font: inherit;
-  line-height: 20px;
+  line-height: inherit;
   text-align: end;
 }
 .ln::before {
@@ -719,6 +721,7 @@ td.code::before {
   position: absolute;
   inset-inline-start: 6px;
   color: var(--soft);
+  -webkit-user-select: none; /* Safari */
   user-select: none;
 }
 td.add {
@@ -753,6 +756,10 @@ td.del .x {
   background: var(--del-strong);
   border-radius: 2px;
 }
+td.add .x,
+td.del .x {
+  color: inherit; /* syntax colours are too faint on the strong tint */
+}
 td.marked {
   box-shadow: inset 4px 0 0 var(--mark);
 }
@@ -767,6 +774,7 @@ table.split td.code.left {
   color: var(--faint);
   font-family: var(--sans);
   font-size: 11.5px;
+  -webkit-user-select: none; /* Safari */
   user-select: none;
 }
 .k {
@@ -1083,7 +1091,7 @@ legend {
   white-space: nowrap;
 }
 
-/* After submitting: the undo window, then the confirmation. */
+/* After submitting: one screen. The status on top changes; the review below it stays. */
 .outbox {
   position: fixed;
   inset: 0;
@@ -1092,25 +1100,27 @@ legend {
   background: var(--paper);
 }
 .outbox .fuse {
-  position: sticky;
-  inset-block-start: 0;
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 1;
   block-size: 6px;
   background: var(--mark);
   transform-origin: left;
 }
 .outbox-in {
-  max-inline-size: 880px;
-  padding: clamp(48px, 13vh, 150px) clamp(24px, 9vw, 140px) 80px;
+  max-inline-size: 808px;
+  margin-inline: auto;
+  padding: clamp(40px, 9vh, 96px) 24px 64px;
 }
 .outbox h1 {
-  font-size: clamp(2.4rem, 5.4vw, 4.6rem);
+  font-size: clamp(2.1rem, 4.4vw, 3.4rem);
   font-weight: 415;
   letter-spacing: -0.02em;
-  line-height: 1.02;
+  line-height: 1.05;
 }
 .outbox .lead {
-  margin-block-start: 14px;
-  font-size: clamp(1.05rem, 1.6vw, 1.35rem);
+  margin-block-start: 10px;
+  font-size: clamp(1.05rem, 1.5vw, 1.25rem);
   color: var(--soft);
   font-variant-numeric: tabular-nums;
 }
@@ -1123,40 +1133,72 @@ legend {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  margin-block-start: 28px;
+  min-block-size: 44px; /* the review below stays where it is when the buttons go */
+  margin-block-start: 24px;
 }
 .outbox .actions .btn {
   min-block-size: 44px;
-  padding: 0 22px;
+  padding: 0 20px;
   font-size: 16px;
   border-radius: 10px;
 }
-.outbox dl {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 8px 28px;
-  margin-block-start: clamp(36px, 7vh, 72px);
-  font-size: 16px;
+.sent-review {
+  margin-block-start: 32px;
+  padding: 22px 28px 28px;
+  border-radius: 14px;
+  background: var(--sheet);
+  font-size: 15px;
+  line-height: 1.5;
 }
-.outbox dt {
+.sent-review > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+}
+.sent-review h2 {
+  font-size: 19px;
+  font-weight: 590;
+  letter-spacing: -0.01em;
+}
+#outbox-facts,
+.sent-review .at,
+.said.agent {
   color: var(--soft);
 }
-.outbox .sent-summary {
-  margin-block-start: 22px;
+#outbox-summary .text {
+  margin-block-start: 16px;
   font-size: 16px;
-  line-height: 1.55;
 }
-.outbox .sent-list {
+#outbox-list li {
   margin-block-start: 22px;
 }
-.outbox .sent-list li {
-  display: grid;
-  gap: 2px;
-  padding-block: 9px;
+.sent-review .at {
+  overflow-wrap: anywhere;
 }
-.outbox .sent-list .at {
-  color: var(--soft);
-  font: 500 12px var(--mono);
+.sent-review .at b {
+  display: inline-block; /* a long path breaks before the file name, not inside it */
+  max-inline-size: 100%;
+  color: var(--text);
+  font-weight: 590;
+}
+.sent-review .tag {
+  margin-inline-start: 8px;
+}
+/* The highlighter marks what the reviewer wrote. */
+.said {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  margin-block-start: 8px;
+  padding-inline-start: 14px;
+  box-shadow: inset 4px 0 0 var(--line);
+}
+.said.you {
+  box-shadow: inset 4px 0 0 var(--mark);
+}
+.said .who {
+  font-weight: 590;
 }
 
 @media (max-width: 900px) {
@@ -1192,6 +1234,25 @@ legend {
   .file-threads,
   .file-msg {
     padding-inline: 14px;
+  }
+}
+@media (max-width: 520px) {
+  .segments,
+  #help-open,
+  .outbox .hint {
+    display: none;
+  }
+  .outbox-in {
+    padding-inline: 16px;
+  }
+  .sent-review {
+    padding: 18px 18px 22px;
+  }
+}
+/* A finger needs taller lines than a mouse does. */
+@media (pointer: coarse) {
+  table.diff {
+    line-height: 24px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

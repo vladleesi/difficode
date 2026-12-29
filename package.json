@@ -1,7 +1,14 @@
 {
   "name": "difficode",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Local code review in the browser for changes made by a coding agent.",
+  "license": "MIT",
+  "author": "Vladislav Kochetov",
+  "homepage": "https://vladleesi.dev/difficode/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vladleesi/difficode.git"
+  },
   "keywords": [
     "code-review",
     "diff",
@@ -9,10 +16,6 @@
     "cli",
     "coding-agent"
   ],
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/vladleesi/difficode.git"
-  },
   "type": "module",
   "bin": {
     "difficode": "bin/difficode.mjs"
@@ -23,10 +26,16 @@
     "ui"
   ],
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "coverage": "node --test --experimental-test-coverage --test-coverage-lines=97 --test-coverage-branches=85 --test-coverage-functions=90",
+    "test:browser": "playwright test",
+    "site": "node scripts/serve-site.mjs"
   },
   "engines": {
     "node": ">=20.12"
   },
-  "private": true
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.66.1"
+  }
 }

@@ -190,3 +190,45 @@ test('undo is refused while the review is being delivered', async () => {
     await server.closed;
   }
 });
+
+test('a review that cannot be saved goes back to the reviewer with the reason', async () => {
+  const full = (store) => ({
+    ...store,
+    write: (name, content) => (name === 'review.json' || name === 'review.md' ? Promise.reject(new Error('disk full')) : store.write(name, content)),
+  });
+  const { server, request } = await start('full', 60, full);
+  try {
+    assert.equal((await request('POST', '/api/submit', review)).status, 200);
+    const state = await (await request('POST', '/api/send', {})).json();
+    assert.equal(state.phase, 'open');
+    assert.match(state.error, /could not be saved .* disk full/);
+  } finally {
+    await server.close();
+  }
+});
+
+test('requests it does not understand get a clear answer', async () => {
+  const { server, origin, request } = await start('odd', 60);
+  try {
+    assert.equal((await request('GET', '/api/nothing')).status, 404);
+    const broken = await fetch(`${origin}/api/draft`, { method: 'PUT', headers: { Cookie: server.cookie, 'Content-Type': 'application/json' }, body: '{ half' });
+    assert.equal(broken.status, 400);
+    assert.match(await broken.text(), /not valid JSON/);
+  } finally {
+    await server.close();
+  }
+});
+
+test('a port that is taken is replaced by a free one', async () => {
+  const other = http.createServer();
+  await new Promise((resolve) => other.listen(0, '127.0.0.1', resolve));
+  const { port } = other.address();
+  const server = await startServer({ model, readNewSide: async () => null, agent: { summary: '', threads: [] }, store: openStore(path.join(dir, 'port')), uiDir: UI_DIR, port, undoSeconds: 60 });
+  try {
+    assert.notEqual(server.port, port);
+    assert.equal((await fetch(`http://127.0.0.1:${server.port}/api/ping`)).status, 200);
+  } finally {
+    await server.close();
+    other.close();
+  }
+});
