@@ -1,0 +1,71 @@
+{
+  "base": {
+    ".gitignore": ".notes.json\n",
+    "app/src/main/kotlin/backlog/BacklogEntry.kt": "package backlog\n\ndata class BacklogEntry(\n    val gameId: Long,\n    val status: String,\n    val addedAt: Long,\n)\n\nfun BacklogRow.toEntry() = BacklogEntry(gameId, status, addedAt)\n",
+    "app/src/main/kotlin/backlog/BacklogRepository.kt": "package backlog\n\nimport kotlinx.coroutines.flow.Flow\nimport kotlinx.coroutines.flow.map\n\n/**\n * Reads and updates the player's backlog.\n */\nclass BacklogRepository(\n    private val dao: BacklogDao,\n    private val clock: Clock,\n) {\n    fun observe(): Flow<List<BacklogEntry>> =\n        dao.observeAll().map { rows -> rows.map(BacklogRow::toEntry) }\n\n    suspend fun add(gameId: Long) {\n        dao.insert(BacklogRow(gameId = gameId, status = \"backlog\", addedAt = clock.now()))\n    }\n\n    suspend fun setStatus(gameId: Long, status: String) {\n        dao.updateStatus(gameId, status)\n    }\n\n    suspend fun remove(gameId: Long) {\n        dao.delete(gameId)\n    }\n}\n",
+    "app/src/test/kotlin/backlog/BacklogRepositoryTest.kt": "package backlog\n\nimport kotlinx.coroutines.test.runTest\nimport kotlin.test.Test\nimport kotlin.test.assertEquals\n\nclass BacklogRepositoryTest {\n    private val dao = FakeBacklogDao()\n    private val repository = BacklogRepository(dao, FixedClock(1_000))\n\n    @Test\n    fun `add stores the game in the backlog`() = runTest {\n        repository.add(42)\n\n        assertEquals(\"backlog\", dao.rows.single().status)\n    }\n}\n",
+    "docs/backlog.md": "# Backlog\n\nA game is in one of three states: backlog, playing or done.\n",
+    "web/src/format.ts": "const MINUTES_PER_HOUR = 60;\n\n/** Play time as shown on a game card. */\nexport function formatHours(minutes: number): string {\n  if (minutes <= 0) {\n    return \"Not played\";\n  }\n  return `${Math.round(minutes / MINUTES_PER_HOUR)} h`;\n}\n\nexport function formatCount(count: number, noun: string): string {\n  return count === 1 ? `1 ${noun}` : `${count} ${noun}s`;\n}\n",
+    "web/src/status-badge.ts": "type Status = \"backlog\" | \"playing\" | \"done\";\n\nconst LABELS: Record<Status, string> = {\n  backlog: \"Backlog\",\n  playing: \"Playing\",\n  done: \"Done\",\n};\n\nexport function statusBadge(status: Status): HTMLElement {\n  const badge = document.createElement(\"span\");\n  badge.className = `badge badge-${status}`;\n  badge.textContent = LABELS[status];\n  return badge;\n}\n"
+  },
+  "change": {
+    "app/src/main/kotlin/backlog/BacklogEntry.kt": "package backlog\n\nenum class Status(val key: String) {\n    BACKLOG(\"backlog\"),\n    PLAYING(\"playing\"),\n    DONE(\"done\"),\n    DROPPED(\"dropped\");\n\n    companion object {\n        fun fromKey(key: String): Status = entries.first { it.key == key }\n    }\n}\n\ndata class BacklogEntry(\n    val gameId: Long,\n    val status: Status,\n    val addedAt: Long,\n)\n\nfun BacklogRow.toEntry() = BacklogEntry(gameId, Status.fromKey(status), addedAt)\n",
+    "app/src/main/kotlin/backlog/BacklogRepository.kt": "package backlog\n\nimport kotlinx.coroutines.flow.Flow\nimport kotlinx.coroutines.flow.map\n\n/**\n * Reads and updates the player's backlog.\n */\nclass BacklogRepository(\n    private val dao: BacklogDao,\n    private val clock: Clock,\n) {\n    fun observe(): Flow<List<BacklogEntry>> =\n        dao.observeAll().map { rows -> rows.map(BacklogRow::toEntry) }\n\n    suspend fun add(gameId: Long) {\n        dao.insert(BacklogRow(gameId = gameId, status = Status.BACKLOG.key, addedAt = clock.now()))\n    }\n\n    suspend fun setStatus(gameId: Long, status: Status) {\n        dao.updateStatus(gameId, status.key)\n    }\n\n    suspend fun remove(gameId: Long) {\n        dao.delete(gameId)\n    }\n}\n",
+    "app/src/test/kotlin/backlog/BacklogRepositoryTest.kt": "package backlog\n\nimport kotlinx.coroutines.test.runTest\nimport kotlin.test.Test\nimport kotlin.test.assertEquals\n\nclass BacklogRepositoryTest {\n    private val dao = FakeBacklogDao()\n    private val repository = BacklogRepository(dao, FixedClock(1_000))\n\n    @Test\n    fun `add stores the game in the backlog`() = runTest {\n        repository.add(42)\n\n        assertEquals(\"backlog\", dao.rows.single().status)\n    }\n\n    @Test\n    fun `setStatus stores the status key`() = runTest {\n        repository.add(42)\n\n        repository.setStatus(42, Status.DROPPED)\n\n        assertEquals(\"dropped\", dao.rows.single().status)\n    }\n}\n",
+    "docs/backlog.md": "# Backlog\n\nA game is in one of four states: backlog, playing, done or dropped.\n",
+    "web/src/status-badge.ts": "type Status = \"backlog\" | \"playing\" | \"done\" | \"dropped\";\n\nconst LABELS: Record<Status, string> = {\n  backlog: \"Backlog\",\n  playing: \"Playing\",\n  done: \"Done\",\n  dropped: \"Dropped\",\n};\n\nexport function statusBadge(status: Status): HTMLElement {\n  const badge = document.createElement(\"span\");\n  badge.className = `badge badge-${status}`;\n  badge.textContent = LABELS[status];\n  return badge;\n}\n"
+  },
+  "notes": [
+    {
+      "path": "app/src/main/kotlin/backlog/BacklogEntry.kt",
+      "line": 10,
+      "body": "An unknown stored key makes fromKey throw, which fails the whole observe() flow. Is failing loudly right, or should it fall back to BACKLOG?"
+    }
+  ],
+  "report": "- Added a `Status` enum in Kotlin with the same stored keys plus `dropped`; the repository now takes and writes it.\n- Added `dropped` to the web badge and to `docs/backlog.md`.\n- Updated the test file with a case for storing `dropped`. Nothing was run, as there is no build here.\n\nReview: {link}",
+  "finished": "Background command \"Wait for the review result\" completed (exit code 0)",
+  "reviewFile": "tasks/b6i9ucasq.output",
+  "fixes": [
+    {
+      "tool": "Write",
+      "path": "app/src/main/kotlin/backlog/Status.kt",
+      "lines": [
+        "+ package backlog",
+        "+ ",
+        "+ enum class Status(val key: String) {",
+        "+     BACKLOG(\"backlog\"),",
+        "+     PLAYING(\"playing\"),",
+        "+     DONE(\"done\"),",
+        "+     DROPPED(\"dropped\");",
+        "+ ",
+        "+     companion object {",
+        "+         fun fromKey(key: String): Status = entries.firstOrNull { it.key == key } ?: BACKLOG",
+        "+     }",
+        "+ }"
+      ]
+    },
+    {
+      "tool": "Update",
+      "path": "app/src/main/kotlin/backlog/BacklogEntry.kt",
+      "lines": [
+        "  package backlog",
+        "  ",
+        "- enum class Status(val key: String) {",
+        "-     BACKLOG(\"backlog\"),",
+        "-     PLAYING(\"playing\"),",
+        "-     DONE(\"done\"),",
+        "-     DROPPED(\"dropped\");",
+        "- ",
+        "-     companion object {",
+        "-         fun fromKey(key: String): Status = entries.first { it.key == key }",
+        "-     }",
+        "- }",
+        "- ",
+        "  data class BacklogEntry(",
+        "      val gameId: Long,",
+        "      val status: Status,"
+      ]
+    }
+  ],
+  "final": "Both review threads are fixed; nothing was run, as there is no build here.\n\n1. Unknown keys: `Status.fromKey` now falls back to `BACKLOG`.\n2. File move: the `Status` enum now lives in `app/src/main/kotlin/backlog/Status.kt`."
+}

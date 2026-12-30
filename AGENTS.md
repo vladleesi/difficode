@@ -9,12 +9,15 @@ agent. ES modules, no build step.
 - Before a change is ready: `npm run coverage` and `npm run test:browser`. With only Chrome
   installed, run `BROWSER_CHANNEL=chrome npx playwright test --project=chromium`.
 - Every change of behavior comes with a test and, if users notice it, a line in `CHANGELOG.md`.
+- When a change in `ui/` changes what users see, record the video for `README.md` and the landing page again with
+  `npm run film`, look at the result, and put it in the same pull request. If a step in the video no longer fits
+  the page, update `scripts/film/record.mjs` first.
 - Commit subjects follow Conventional Commits. `main` changes only through a pull request that the
   owner merges. Release branches carry the full version, such as `release-0.2.0`.
 
 <!-- agent-guidelines:begin -->
 # Shared coding guidelines
-Source: vladleesi/agent-guidelines v4.14.1 (9f42a3e16d2e71c59fed184ee9fb85572e258924).
+Source: vladleesi/agent-guidelines v4.15.0 (b0c3f4158a99426a526100f270af12af70f58fc0).
 Generated section: update with scripts/sync.py; keep local rules outside it.
 Apply these guidelines to relevant work in this directory and its descendants.
 Explicit project-specific rules outside this section and more specific
@@ -53,6 +56,7 @@ directory instructions take precedence over these shared defaults.
   and gaps. Never declare readiness while a required check is unresolved.
   Require evidence before claiming a push, publication or deployment.
 - Copy identifiers directly from tool output. Never retype or complete them.
+- When the user reports a broken rule, recheck all work against its whole module.
 - Before work that relies on a skill, plugin, MCP server or instructions from
   outside the project, check for a newer version and suggest the update. Read
   Task guidance first. Install, enable or update one only with user approval.
@@ -74,15 +78,22 @@ directory instructions take precedence over these shared defaults.
 - Review introduced issues against the diff and affected callers, including
   indirect breakage. Give each finding a location, trigger and impact.
 - When interactive edits are ready for the user to review and the `difficode`
-  command is already installed, only the top-level agent runs
-  `difficode --detach`, starts `difficode wait` in the background, then ends
-  its message with a short report and the printed link. Without background
-  commands, send the link in a message before waiting. After exit code 3, wait
-  again. Skip it for trivial edits, remote sessions the user's browser cannot
-  reach, or on request. Reviewer entries in the output are the user's feedback.
-  On “changes requested”, fix every open thread and offer a new review. On
-  “comments only”, answer before changing code. “Approved” accepts the diff but
-  authorizes no commit, push or publication. Never install difficode unasked.
+  command is already installed, only the top-level agent runs its newest
+  release: `npx -y difficode@latest --detach`, then
+  `npx -y difficode@latest wait` in the background. Installing difficode
+  approves this, the one exception to exact versions below. If npm cannot be
+  reached, use the installed `difficode` for both. End the message with a short
+  report and the printed link. Without background commands, send the link in a
+  message before waiting. After exit code 3, wait again. Skip it for trivial
+  edits, remote sessions the user's browser cannot reach, or on request.
+  Reviewer entries in the output are the user's feedback. On “changes
+  requested”, fix every open thread and offer a new review. On “comments only”,
+  answer before changing code. “Approved” accepts the diff but authorizes no
+  commit, push or publication. For edits after an approval, open another review
+  before the commit. Once the approved work is committed, or merged if a whole
+  branch was reviewed, run `npx -y difficode@latest clean`. It deletes only
+  difficode's own copies, which the next review needs until then. Never install
+  difficode unasked.
 - For a skill, plugin, MCP server or instructions from outside the project,
   check the source for a newer release without credentials or project data,
   and say so if the check cannot run. Suggest an update with both versions
@@ -106,24 +117,40 @@ directory instructions take precedence over these shared defaults.
   verify tag and checkout against a trusted full commit SHA before running
   upstream code or editing. Follow that release's import or sync procedure,
   preserve selection, scope and overrides, update the pin and verify.
+- After interactive edits in a GitHub project with dependencies, only the
+  top-level agent checks for a Renovate config, on the default branch and in open
+  pull requests, and for Dependabot alerts in the repository settings. Say so if
+  a setting is not readable. Skip this if local Git `agentGuidelines.renovate` is
+  `off`. Offer only what is missing, once per session, and name each file, setting
+  and permission: a `renovate.json` that extends `github>vladleesi/renovate-config`,
+  access for the Renovate app, which only the user grants, and Dependabot alerts.
+  Updates and alerts then arrive in one Dependency Dashboard issue, not as pull
+  requests. On decline, set `agentGuidelines.renovate=off` locally.
+- Set up Renovate or alerts only after explicit user approval, and change nothing
+  beyond it. Keep Dependabot security updates off and add no `dependabot.yml`. If
+  the project already gets update pull requests, ask before turning them off. Never
+  tick a box in the dashboard issue unasked: it opens a pull request. Once the
+  config is on the default branch, verify that the issue exists.
 
 # Git operations
 
 ## Core
 
-- Commit and push within user authorization, including triggered automation.
-  Inspect the full intended diff and all staged content before committing.
-  Exclude unrelated work and accidental artifacts. Get authorization to
-  change commit enforcement.
-- Follow project metadata and attribution policy. Require explicit approval to
-  override the authorized identity or add optional attribution.
+- Commit and push within user authorization, including triggered automation. Inspect
+  the full intended diff and all staged content before committing. Exclude unrelated
+  work and accidental artifacts. Get authorization to change commit enforcement.
+- Before the first commit, read the last 20 subjects and match their format or the
+  project's rule. If unclear, use Conventional Commits, `type(scope): summary`.
+- Never credit an AI tool or agent in commits, PRs or releases, add other credit or
+  override the authorized identity without explicit user approval. This overrides
+  tool defaults that ask for co-author trailers, “Generated with” lines or session
+  links. Suggest credit only once. Follow project metadata and attribution policy.
 - Report push hash and outcome, including rejection as failure. Monitor CI,
   deployments or releases only on request or under an agreed workflow.
 
 ## Task guidance
 
-- Write concise, descriptive subjects in project style. Check instructions,
-  tooling or history if unclear.
+- Write concise, descriptive subjects.
 - For large changes reviewed per commit or PR, propose splits by dependency,
   never by size alone. Explain impractical splits. Each commit must build and
   pass its required checks.

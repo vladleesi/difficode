@@ -119,6 +119,16 @@ test('on a phone the links are in a menu that closes after a choice', async ({ p
   await expect(page.getByRole('heading', { name: 'Reads like a pull request' })).toBeInViewport({ ratio: 1 });
 });
 
+test('the text about agents is below its heading, also in a wide window', async ({ page, site }) => {
+  for (const width of [390, 1024, 1440, 1920, 2560]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto(site);
+    const [heading, text] = await Promise.all(['h2', 'p'].map((part) => page.locator(`.agent-head ${part}`).boundingBox()));
+    expect(text.y, `${width} px`).toBeGreaterThan(heading.y + heading.height);
+    expect(text.x, `${width} px`).toBe(heading.x);
+  }
+});
+
 test('the agent instructions can be copied', async ({ page, site, browserName }) => {
   test.skip(browserName !== 'chromium', 'only here can a test read the clipboard');
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);

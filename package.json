@@ -34,7 +34,8 @@
     "test": "node --test",
     "coverage": "node --test --experimental-test-coverage --test-coverage-lines=97 --test-coverage-branches=85 --test-coverage-functions=90",
     "test:browser": "playwright test",
-    "site": "node scripts/serve-site.mjs"
+    "site": "node scripts/serve-site.mjs",
+    "film": "node scripts/film/record.mjs"
   },
   "engines": {
     "node": ">=20.12"

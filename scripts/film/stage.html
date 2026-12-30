@@ -1,0 +1,25 @@
+<!doctype html>
+<!-- The terminal and the browser window of the recording. record.mjs fills them in. -->
+<meta charset="utf-8"><style>
+@font-face{font-family:JB;src:url("../../ui/fonts/jetbrains-mono-latin-wght-normal.woff2");font-weight:100 800}
+@font-face{font-family:GS;src:url("../../ui/fonts/google-sans-flex-latin-wght-normal.woff2");font-weight:1 1000}
+*{box-sizing:border-box}body{margin:0;width:1200px;height:750px;overflow:hidden;background:#d9ded3;font-family:GS}
+.win{position:absolute;left:30px;top:24px;width:1140px;height:702px;border-radius:12px;overflow:hidden;box-shadow:0 14px 40px rgb(23 26 22/28%)}
+.bar{height:38px;display:flex;align-items:center;gap:8px;padding:0 14px;font-size:13px}
+.bar i{width:12px;height:12px;border-radius:50%;background:#8d9589}
+#term{background:#141613;color:#e8ebe3}#term .bar{background:#272b25;color:#a2aa9d}#term .bar i{background:#4b5248}
+#term .bar span,#web .bar .url{margin:0 auto}
+#out{position:absolute;inset:38px 0 0;padding:16px 22px 20px;overflow:hidden;font:15px/22px JB}
+#out .b{position:relative;padding-left:24px;margin-bottom:22px;white-space:pre-wrap;overflow-wrap:anywhere;min-height:22px}
+#out .b::before{content:"";position:absolute;left:3px;top:6px;width:10px;height:10px;border-radius:50%;background:var(--dot,#e8ebe3)}
+#out .tool{--dot:#6fd08a}#out .r{display:block;position:relative;padding-left:27px;color:#a2aa9d}
+#out .r.first::before{content:"";position:absolute;left:6px;top:0;width:10px;height:11px;border:solid #6b7368;border-width:0 0 1.5px 1.5px}
+#out b{font-weight:700;color:#fff}#out .code{color:#a9b8ff}#out .l{color:#ffd633;text-decoration:underline;text-underline-offset:3px}
+#out .h{color:#fff;font-weight:700}#out .t{color:#e8ebe3}#out .add{color:#8fe0a4;background:#1c3524}#out .del{color:#f5aaa2;background:#3d2120}
+#web{background:#f1f3ee;transform-origin:50% 60%;opacity:0}#web .bar{background:#e4e8df;color:#5a6257}
+#web .url{background:#fcfdfb;border-radius:7px;padding:4px 0;width:420px;text-align:center;font-size:13px}
+#web img{display:block;width:1140px;height:664px}
+#cur{position:absolute;left:0;top:0;width:22px;z-index:9;filter:drop-shadow(0 1px 2px rgb(0 0 0/45%))}
+</style><div class="win" id="term"><div class="bar"><i></i><i></i><i></i><span>claude &nbsp;·&nbsp; backlog-app</span></div><div id="out"></div></div>
+<div class="win" id="web"><div class="bar"><i></i><i></i><i></i><span class="url">127.0.0.1:7433</span></div><img id="shot"></div>
+<svg id="cur" viewBox="0 0 22 28"><path d="M2 2v20l5.2-4.8 3.6 8 3.6-1.6-3.6-7.8H18z" fill="#171a16" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/></svg>
