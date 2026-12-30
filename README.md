@@ -105,5 +105,4 @@ left open are kept. After it, the next review shows its whole change again.
 
 ## License
 
-difficode is free to use under the [MIT license](LICENSE). Its two typefaces, Google Sans Flex and JetBrains Mono, are
-under the [SIL Open Font License](ui/fonts).
+difficode is under the [MIT license](LICENSE), its typefaces under the [SIL Open Font License](ui/fonts).
