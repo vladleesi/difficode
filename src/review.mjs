@@ -305,9 +305,8 @@ export function formatMarkdown(result, command = 'difficode') {
     out.push(
       '## Next round',
       '',
-      'Open threads come back to the reviewer. Answer each one with what you did, or why not: write',
-      '`[{ "thread": "<id>", "body": "<answer>" }]` to a JSON file outside the repository and open the next review',
-      'with `--notes <file>`.',
+      'Open threads come back to the reviewer. Open the next review with an answer to each one: what you did, or why not.',
+      `Add \`--reply ${open[0].id}="<answer>"\` for every thread, without backticks or \`$\` in the answer.`,
       '',
     );
   }

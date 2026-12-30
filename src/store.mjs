@@ -37,6 +37,19 @@ const LOCK_EXPIRES_MS = 30_000;
 /** A draft that could not be read, set aside for its owner. */
 export const SET_ASIDE = /^draft-unreadable-\d+\.json$/;
 
+/** The git directory of an open review is gone, as after `git worktree remove`. */
+export class RemovedError extends Error {}
+
+/** Makes the folder of the store, but never the git directory around it: what the user removed stays removed. */
+export async function makeFolder(dir) {
+  try {
+    await mkdir(dir);
+  } catch (err) {
+    if (err.code === 'ENOENT') throw new RemovedError(`${path.dirname(dir)} was removed, so this review can no longer be saved.`, { cause: err });
+    if (err.code !== 'EEXIST') throw err;
+  }
+}
+
 export function openStore(gitDir) {
   const dir = path.join(gitDir, 'difficode');
   const at = (name) => path.join(dir, name);
@@ -109,7 +122,7 @@ export function openStore(gitDir) {
     },
     /** Writes through a temporary file so a reader never sees half a file. */
     async write(name, content) {
-      await mkdir(dir, { recursive: true });
+      await makeFolder(dir);
       const tmp = at(`.${name}.${process.pid}.${++writes}.tmp`);
       await writeFile(tmp, typeof content === 'string' ? content : `${JSON.stringify(content, null, 2)}\n`);
       await replace(tmp, at(name));

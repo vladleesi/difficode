@@ -82,8 +82,8 @@ already in there. Codex needs one more line, because its sandbox stops difficode
 [set up your agent](docs/agents.md).
 
 The review comes back as Markdown, with the code next to every comment, or as JSON with
-`--format json`. Your agent can explain itself too: `--summary` adds a text above the diff and
-`--notes` puts questions on single lines or answers your open threads.
+`--format json`. Your agent can explain itself too: `--summary` adds a text above the diff, `--reply`
+answers your open threads, and `--notes` puts questions on single lines.
 [The formats](docs/format.md) are documented and versioned. `difficode --help` has the rest.
 
 ## It stays on your machine
@@ -105,5 +105,4 @@ left open are kept. After it, the next review shows its whole change again.
 
 ## License
 
-difficode is free to use under the [MIT license](LICENSE). Its two typefaces, Google Sans Flex and JetBrains Mono, are
-under the [SIL Open Font License](ui/fonts).
+difficode is under the [MIT license](LICENSE), its typefaces under the [SIL Open Font License](ui/fonts).

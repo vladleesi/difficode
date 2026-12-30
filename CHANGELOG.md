@@ -2,6 +2,17 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.1.0
+
+- Your agent can answer your comments with `--reply t1="Done."`, without a file. Many agents may run difficode, but not
+  write files outside the project, so their answers did not reach the comments.
+- When a review could not be started, `difficode wait` no longer prints the one before it as if it were new. When it prints
+  a review that was already sent, it says how long ago that was.
+- On Windows, `difficode stop` and a new review let the open one end by itself. A review that is just being sent is no
+  longer cut off.
+- An open review no longer brings back the folder of a git worktree that was removed. The page says that it can no
+  longer save.
+
 ## 1.0.1
 
 The review page is the same as in 1.0.0. This version makes it easier to start with.

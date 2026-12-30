@@ -7,6 +7,7 @@ import path from 'node:path';
 import { buildResult, formatMarkdown, normalizeReview, overLimit } from './review.mjs';
 import { openThreads, reconcileDraft } from './rounds.mjs';
 import { changesSince, earlierLines, keepSnapshot, takeSnapshot } from './snapshot.mjs';
+import { RemovedError } from './store.mjs';
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -371,6 +372,13 @@ export async function startServer({ model, readNewSide, base, continues, rebasin
       return res.end();
     }
 
+    // For `difficode stop`. It takes the secret of the link from the stored session, which no web page can read.
+    if (req.method === 'POST' && url.pathname === '/api/stop') {
+      if (!sameSecret(String(req.headers['x-difficode-token'] ?? ''), token)) throw new HttpError(403, 'Only difficode itself can end a review.');
+      res.once('close', close);
+      return send(res, 200, { id });
+    }
+
     if (url.pathname.startsWith('/api/')) {
       const cookie = new RegExp(`(?:^|;\\s*)dc_${listenPort}=([0-9a-f]+)`).exec(req.headers.cookie || '');
       if (!cookie || !sameSecret(cookie[1], cookieSecret)) {
@@ -397,7 +405,7 @@ export async function startServer({ model, readNewSide, base, continues, rebasin
 
   const server = http.createServer((req, res) => {
     handle(req, res).catch((err) => {
-      const statusCode = err instanceof HttpError ? err.status : 500;
+      const statusCode = err instanceof HttpError ? err.status : err instanceof RemovedError ? 410 : 500;
       if (statusCode === 500) console.error(`difficode: ${req.method} ${req.url} failed: ${err.stack || err}`);
       if (res.headersSent) return res.destroy();
       send(res, statusCode, { error: statusCode === 500 ? 'difficode hit an internal error. See the terminal.' : err.message });
