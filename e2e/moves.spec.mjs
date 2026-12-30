@@ -45,6 +45,21 @@ test('the review page stays still on a refresh', async ({ page, review }) => {
   }
 });
 
+test('the review page stays still when the diff takes long to load', async ({ page, review }) => {
+  void review;
+  await page.addInitScript(watchShifts);
+  await page.route('**/api/review', async (route) => {
+    await new Promise((go) => setTimeout(go, 1000));
+    await route.continue();
+  });
+  await page.reload({ waitUntil: 'commit' });
+  await expect(page.getByRole('heading', { name: 'Loading the diff' }), 'a slow start is shown').toBeVisible();
+  await expect(page.locator('.file')).toHaveCount(2);
+  await expect(page.locator('#tab-comments')).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => window.shifts)).toEqual([]);
+});
+
 test('the landing page stays still when the typefaces arrive, and on a refresh', async ({ page }) => {
   const server = await serveSite();
   try {

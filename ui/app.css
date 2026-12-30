@@ -233,6 +233,10 @@ svg.i {
     visibility: hidden;
   }
 }
+/* The tabs get their numbers with the diff, which makes them wider. Until then a slow start does without them. */
+.app.loading .tabs {
+  visibility: hidden;
+}
 .top {
   display: flex;
   align-items: center;
