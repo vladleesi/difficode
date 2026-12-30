@@ -2,11 +2,20 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
-## 1.0.0
+## 1.0.1
+
+There is no 1.0.0 on npm. Its release was stopped by a check, and everything in it is here.
 
 From this version on, the options, the exit codes and the formats in [docs/format.md](docs/format.md) stay compatible
 until the next major version.
 
+- `npx difficode` works without an install, and its hints then say `npx difficode wait` and so on. Without uncommitted
+  changes, it says how to look at the last commit.
+- A skill teaches your agent to ask for a review: `npx skills add vladleesi/difficode`. There are
+  [guides](docs/agents.md) for Claude Code, Codex and OpenCode.
+- When a sandbox stops difficode, as the one of Codex does, it says what is missing and how to allow it, instead of
+  printing a stack trace.
+- [The review page can be tried](https://vladleesi.dev/difficode/demo/) on the website with a sample change.
 - An open review page no longer gets in the way of your agent's `git add` or `git commit`. Its check for new code could
   hold git's lock for a moment, and the command then failed with `index.lock: File exists`.
 - A changed submodule is shown with any `diff.submodule` setting. With `log` it was missing.
