@@ -42,7 +42,8 @@ What is reviewed
 Options
   --summary <text|@file>  Agent's summary, shown above the diff
   --notes <file>          Agent's inline notes as JSON: [{ "path", "line", "endLine"?, "side"?, "body" }]
-                          Answers to open threads go in the same list: { "thread", "body" }
+                          Answers to open threads can go in the same list: { "thread", "body" }
+  --reply <id>=<text>     Agent's answer to an open thread, e.g. --reply t1="Done." Repeat it for each thread
   --detach                Start in the background, print the link and return
   --open                  Open the link in the default browser as well
   --format <md|json>      Format of the printed review (default md)
@@ -68,6 +69,7 @@ const OPTIONS = {
   staged: { type: 'boolean' },
   summary: { type: 'string' },
   notes: { type: 'string' },
+  reply: { type: 'string', multiple: true },
   detach: { type: 'boolean' },
   open: { type: 'boolean' },
   format: { type: 'string', default: 'md' },
@@ -266,15 +268,21 @@ async function readAgentInput(values, model, readNewSide) {
   }
   let threads = [];
   let replies = [];
-  if (values.notes) {
-    let notes;
+  // Without a file, because many agents may run difficode, but not write outside the project.
+  const answers = (values.reply ?? []).map((entry) => {
+    const [, thread, body] = /^\s*([^\s=]+)\s*=\s*(\S[^]*)$/.exec(entry) ?? [];
+    if (!thread) throw new UsageError(`--reply must be a thread id and an answer, as in --reply t1="Done.", got "${entry}".`);
+    return { thread, body };
+  });
+  if (values.notes || answers.length) {
+    let notes = [];
     try {
-      notes = JSON.parse(withoutMark(await given(values.notes)));
+      if (values.notes) notes = JSON.parse(withoutMark(await given(values.notes)));
     } catch (err) {
       throw new UsageError(`--notes: cannot read ${values.notes} as JSON: ${err.message}`);
     }
     try {
-      const parsed = threadsFromNotes(notes, model);
+      const parsed = threadsFromNotes(Array.isArray(notes) ? [...notes, ...answers] : notes, model);
       ({ threads, replies } = parsed);
       for (const line of parsed.skipped) log(`note ${line}`);
     } catch (err) {
@@ -308,7 +316,7 @@ async function describeRound(store, { model, readNewSide, continues }, agent) {
   if (!open.length) return;
   const silent = open.filter((t) => !isAnswered(t)).map((t) => t.id);
   const count = `${open.length} open ${open.length === 1 ? 'thread' : 'threads'} from the last review`;
-  log(silent.length ? `${count}, not answered yet: ${silent.join(', ')}. Answer with --notes.` : `${count}, all answered.`);
+  log(silent.length ? `${count}, not answered yet: ${silent.join(', ')}. Answer with --reply.` : `${count}, all answered.`);
 }
 
 function describe(model) {

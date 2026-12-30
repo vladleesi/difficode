@@ -23,11 +23,11 @@ this, ask the user for permission to run difficode outside of it. Do not work ar
 1. Open the review and keep the link it prints:
 
    ```sh
-   difficode --detach --summary @/path/to/summary.md
+   difficode --detach --summary "What changed and why, in a few sentences."
    ```
 
-   The file says what changed and why, in a few sentences. Keep it outside the repository. A short text can go in the
-   command itself, but without backticks or `$`, which the shell would run.
+   Write no backticks and no `$` in the text, because the shell would run them. A long text can come from a file outside
+   the repository: `--summary @/path/to/summary.md`.
 
    This shows the uncommitted changes, new files included. To review something else, name it: `difficode main --detach`
    for everything since `main`, `difficode main...HEAD --detach` for only what this branch added, or `--staged`.
@@ -45,27 +45,36 @@ this, ask the user for permission to run difficode outside of it. Do not work ar
 4. Act on the verdict at the top of the review:
    - **approved**: go on, also with open threads. Answer those in your message, not in another review. An approval
      accepts the code. It is not a request to commit, push or publish.
-   - **changes requested**: fix every open thread, then open the next review with your answers in `--notes`.
-   - **comments only**: change no code yet. Open the next review with your answers in `--notes`.
+   - **changes requested**: fix every open thread, then open the next review with an answer to each one.
+   - **comments only**: change no code yet. Open the next review with an answer to each open thread.
 
 5. If you change anything after a review, open another one before the commit. The user can then look at only what is new.
 
 6. Run `difficode clean` only after the approved change is committed, or merged if the user reviewed a whole branch. It
    deletes difficode's own copies, never files of the project.
 
-## Notes and answers
+## Answers
 
-Ask about single lines, or answer open threads, with a JSON file outside the repository and `--notes <file>`:
+Answer every open thread: say what you did, or why not. `t1` is the id printed with the thread in the last review:
+
+```sh
+difficode --detach --summary "Second round." --reply t1="Done, the rate is now a constant." --reply t2="Kept, because..."
+```
+
+The rule for backticks and `$` holds here too. If `--reply` is an unknown option, difficode is older than 1.1.0: use
+`npx -y difficode@1` instead, and tell the user.
+
+## Questions on single lines
+
+They need a JSON file outside the repository and `--notes <file>`. If you may not write one, ask in the summary.
 
 ```json
 [
-  { "path": "src/app.js", "line": 31, "body": "Is 20% right for every country?" },
-  { "thread": "t1", "body": "Done, the rate is now a constant." }
+  { "path": "src/app.js", "line": 31, "body": "Is 20% right for every country?" }
 ]
 ```
 
 `line` is the number in the new file. For a removed line, add `"side": "old"` and use its old number. A note without a
 reply does not come back, so ask again if you still need the answer.
 
-`thread` is the id printed with the thread in the last review. Answer every open thread: say what you did, or why not.
-Never put secrets in a note or a summary.
+Never put secrets in an answer, a note or a summary.

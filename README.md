@@ -82,8 +82,8 @@ already in there. Codex needs one more line, because its sandbox stops difficode
 [set up your agent](docs/agents.md).
 
 The review comes back as Markdown, with the code next to every comment, or as JSON with
-`--format json`. Your agent can explain itself too: `--summary` adds a text above the diff and
-`--notes` puts questions on single lines or answers your open threads.
+`--format json`. Your agent can explain itself too: `--summary` adds a text above the diff, `--reply`
+answers your open threads, and `--notes` puts questions on single lines.
 [The formats](docs/format.md) are documented and versioned. `difficode --help` has the rest.
 
 ## It stays on your machine

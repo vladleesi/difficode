@@ -169,11 +169,11 @@ test('open threads come back in the next round with the answers of the agent', a
     const first = await round();
     assert.doesNotMatch(first.stderr, /last review/);
     await reviewAt(first.stdout.trim());
-    assert.match((await cli(repo, 'wait')).stdout, /Thread `t1`[^]*## Next round[^]*--notes <file>/);
+    assert.match((await cli(repo, 'wait')).stdout, /Thread `t1`[^]*## Next round[^]*--reply t1="<answer>"/);
 
     // The commented line moved down by one, and nobody answered.
     await writeFile(path.join(repo, 'a.txt'), 'zero\none\nTWO\nthree\n');
-    assert.match((await round()).stderr, /1 open thread from the last review, not answered yet: t1\. Answer with --notes\./);
+    assert.match((await round()).stderr, /1 open thread from the last review, not answered yet: t1\. Answer with --reply\./);
 
     await writeFile(answers, JSON.stringify([{ thread: 't1', body: 'It is a title.' }, { thread: 'gone', body: 'Lost.' }]));
     const second = await round('--notes', answers);
@@ -185,6 +185,29 @@ test('open threads come back in the next round with the answers of the agent', a
     assert.deepEqual(thread.comments.map((c) => [c.author, c.body, c.sent]), [['you', 'Why capitals?', true], ['agent', 'It is a title.', undefined]]);
     assert.deepEqual([lost.path, lost.comments[0].body], [null, 'Lost.']);
     assert.match((await cli(repo, 'wait')).stdout, /still open from an earlier review[^]*\*\*Reviewer:\*\* Why capitals\?\n- \*\*Agent \(new\):\*\* It is a title\./);
+  } finally {
+    await cli(repo, 'stop');
+  }
+});
+
+test('threads can be answered without a file, next to notes from one', async () => {
+  const repo = await makeRepo('replies');
+  const detach = (...args) => cli(repo, '--detach', '--port', '0', ...args);
+  try {
+    const second = { id: 'u2', path: null, start: null, end: null, comments: [{ id: 'c2', author: 'you', body: 'Add a test.', at: 1 }] };
+    const first = { id: 't1', path: null, start: null, end: null, comments: [{ id: 'c1', author: 'you', body: 'Why?', at: 1 }] };
+    await reviewAt((await detach()).stdout.trim(), { threads: [first, second] });
+    const notes = path.join(tmp, 'question.json');
+    await writeFile(notes, JSON.stringify([{ body: 'Is this fine?' }]));
+    const run = await detach('--notes', notes, '--reply', 't1=Because a = b.\nReally.', '--reply', 'u2 = Added.', '--reply', 'zz=Hm.');
+    assert.equal(run.code, 0, run.stderr);
+    assert.match(run.stderr, /2 open threads from the last review, all answered/);
+    assert.match(run.stderr, /no open thread zz, shown as a general note/);
+    const { draft } = await reviewAt(run.stdout.trim(), { threads: [] });
+    const said = (id) => draft.threads.find((t) => t.id === id).comments.map((c) => `${c.author}: ${c.body}`);
+    assert.deepEqual(said('t1'), ['you: Why?', 'agent: Because a = b.\nReally.']);
+    assert.deepEqual(said('u2'), ['you: Add a test.', 'agent: Added.']);
+    assert.ok(draft.threads.some((t) => t.comments[0].body === 'Is this fine?'));
   } finally {
     await cli(repo, 'stop');
   }
@@ -256,6 +279,8 @@ test('agent input that cannot be used is refused with the reason', async () => {
   };
   const cases = [
     [['--summary', '@../missing.md'], /--summary: cannot read \.\.\/missing\.md/],
+    [['--reply', 'done'], /--reply must be a thread id and an answer, as in --reply t1="Done\.", got "done"/],
+    [['--reply', 't1='], /--reply must be/],
     [['--notes', '../missing.json'], /--notes: cannot read .* as JSON/],
     [['--notes', await input('half.json', '[{ "path":')], /--notes: cannot read .* as JSON/],
     [['--notes', await input('object.json', '{}')], /--notes: /],

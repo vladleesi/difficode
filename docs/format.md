@@ -88,6 +88,11 @@ A field with `null` counts as left out. An entry that fits nowhere is not lost: 
 whole file when only its lines do not fit, and difficode says so on stderr. A `body` can have 20,000 characters, and the
 rest is cut.
 
+## Answers
+
+`--reply <id>=<text>` answers an open thread without a file, for example `--reply t1="Named it TAX_RATE."`. Repeat it for
+each thread. It does the same as an entry with `thread` in `--notes`, and both can be used together.
+
 ## Cleaning up
 
 `difficode clean` deletes the stored review and the copies of the reviewed files. Run it after
