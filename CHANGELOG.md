@@ -9,6 +9,7 @@ Versions follow [Semantic Versioning](https://semver.org).
 - When the code changes while you review it, a notice says which files, without moving the page. "Load new code" brings
   it in. Your comments follow their lines, and files that did not change stay viewed.
 - For this, difficode keeps a copy of the reviewed files in `.git/difficode/` until the next review is sent.
+- The landing page keeps its layout when its typeface arrives late, also on Windows.
 
 ## 0.3.0
 

@@ -119,6 +119,10 @@ code,
   font-family: var(--mono);
   font-variant-ligatures: none;
 }
+/* Never taller than the text around it, whichever typeface it gets. */
+p code {
+  line-height: 1;
+}
 code {
   font-size: 0.9em;
 }
