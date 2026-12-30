@@ -12,7 +12,7 @@ const MAX_PATCH_BYTES = 256 * 1024 * 1024;
 
 export class GitError extends Error {}
 
-function git(cwd, args, { okCodes = [0] } = {}) {
+export function git(cwd, args, { okCodes = [0] } = {}) {
   return new Promise((resolve, reject) => {
     execFile(
       'git',
@@ -55,7 +55,7 @@ export async function findGitDir(cwd) {
  * @param {string} cwd directory the command was started in
  * @param {{ staged?: boolean, target?: string, context?: number }} spec
  *   target: nothing (working tree against HEAD), a base revision, or a range `a..b` / `a...b`.
- * @returns the review model served to the page plus `readNewSide(path)` for context outside hunks.
+ * @returns the review model served to the page, `readNewSide(path)` for context outside hunks, and `rebasing`.
  */
 export async function collect(cwd, spec = {}) {
   const top = await tryGit(cwd, ['rev-parse', '--show-toplevel']);
@@ -67,6 +67,9 @@ export async function collect(cwd, spec = {}) {
     (await tryGit(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'])) ||
     (await tryGit(root, ['rev-parse', '--short', 'HEAD'])) ||
     'no branch';
+
+  // A rebase leaves the branch until it is done, so what is there meanwhile is not the change under review.
+  const rebasing = (await Promise.all(['rebase-merge', 'rebase-apply'].map((name) => lstat(path.join(gitDir, name)).catch(() => null)))).some(Boolean);
 
   const context = Number.isInteger(spec.context) ? Math.min(Math.max(spec.context, 0), 200) : 3;
   const diffArgs = [
@@ -159,6 +162,7 @@ export async function collect(cwd, spec = {}) {
   return {
     root,
     gitDir,
+    rebasing,
     readNewSide,
     model: {
       repo: path.basename(root),
@@ -185,11 +189,13 @@ async function untrackedFile(root, rel) {
     return file;
   } else if (info.size > MAX_TEXT_BYTES) {
     file.tooLarge = true;
+    file.blob = `${info.size}-${info.mtimeMs}`;
     return file;
   } else {
     const data = await readFile(abs);
     if (data.subarray(0, 8000).includes(0)) {
       file.binary = true;
+      file.blob = createHash('sha1').update(data).digest('hex');
       return file;
     }
     text = data.toString('utf8');

@@ -588,6 +588,26 @@ main:focus {
   flex: 1 1 280px; /* the button goes below when there is no room beside it */
   font-size: 15px;
 }
+.round .seg {
+  display: flex;
+}
+.file[hidden] {
+  display: none;
+}
+/* Over the page, so that nothing moves while the reviewer reads. */
+.code-changed {
+  position: fixed;
+  z-index: 6;
+  inset: auto 20px 20px auto;
+  max-inline-size: min(420px, 100% - 40px);
+}
+.code-changed:not(:empty) {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--mark-soft);
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
+}
 .tag.new {
   background: var(--mark);
   color: var(--on-mark);

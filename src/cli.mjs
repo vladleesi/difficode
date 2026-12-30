@@ -214,11 +214,8 @@ async function review(argv, values, positionals) {
   const port = number(values.port, 'port', { min: 0, max: 65535 });
   const context = Math.round(number(values.context, 'context', { min: 0, max: 200 }));
 
-  const { gitDir, model, readNewSide } = await collect(process.cwd(), {
-    staged: values.staged,
-    target: positionals[0],
-    context,
-  });
+  const recollect = () => collect(process.cwd(), { staged: values.staged, target: positionals[0], context });
+  const { gitDir, model, readNewSide, rebasing } = await recollect();
   if (model.files.length === 0) {
     log(`nothing to review: no changes between ${model.compare.from} and ${model.compare.to}.`);
     return EXIT.nothing;
@@ -251,7 +248,7 @@ async function review(argv, values, positionals) {
   }
 
   await stopSession(store);
-  const server = await startServer({ model, readNewSide, agent, store, uiDir: UI_DIR, port, undoSeconds });
+  const server = await startServer({ model, readNewSide, rebasing, recollect, context, agent, store, uiDir: UI_DIR, port, undoSeconds });
   const session = {
     id: server.id,
     nonce: values.child ?? null,

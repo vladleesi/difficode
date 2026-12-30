@@ -95,6 +95,8 @@
     undo: () => call('POST', '/api/undo', {}),
     send: () => call('POST', '/api/send', {}),
     state: () => call('GET', '/api/state'),
+    changed: () => call('GET', '/api/changed'),
+    refresh: () => call('POST', '/api/refresh', {}),
   };
 
   // --- State ----------------------------------------------------------------------------------
@@ -108,6 +110,8 @@
     collapsed: new Set(),
     closedDirs: new Set(),
     threads: [],
+    since: null, // what changed since the last review, when there was one
+    scope: 'all', // or 'since': only what changed since the last review
     composer: null, // { path, start, end, text } for a new thread
     summary: '',
     verdict: null,
@@ -130,6 +134,7 @@
     const got = t.comments.filter((c) => c.sent || c.author === 'agent');
     return got.length > 0 && got[got.length - 1].author === 'agent';
   };
+  const shownFiles = () => S.files.filter((f) => !f.hidden);
   const fileThreads = (f) => S.threads.filter((t) => t.path === f.path);
 
   function payload() {
@@ -175,12 +180,11 @@
   // --- Diff model -----------------------------------------------------------------------------
 
   // A file is a list of blocks: visible rows, and gaps of unchanged lines that can be revealed.
-  function buildBlocks(f) {
+  function buildBlocks(hunks, expandable) {
     const blocks = [];
-    const expandable = !f.binary && f.status !== 'added' && f.status !== 'deleted' && f.hunks.length > 0;
     let nextNew = 1;
     let nextOld = 1;
-    for (const hunk of f.hunks) {
+    for (const hunk of hunks) {
       if (expandable && hunk.newStart > nextNew) {
         blocks.push({ type: 'gap', from: nextNew, to: hunk.newStart - 1, delta: nextOld - nextNew });
       }
@@ -204,19 +208,26 @@
     return out;
   }
 
-  const rowKey = (row) => (row.t === 'del' ? `o${row.o}` : `n${row.n}`);
+  // Since the last review, a removed line is one of that round. The old file never had it, so it takes no comments.
+  const rowKey = (row) => (row.t !== 'del' ? `n${row.n}` : row.past ? `past${row.o}` : `o${row.o}`);
   const anchorKey = (a) => `${a.side === 'old' ? 'o' : 'n'}${a.line}`;
   const anchorOf = (row) => (row.t === 'del' ? { side: 'old', line: row.o } : { side: 'new', line: row.n });
 
+  /** The rows of a list of blocks, and where each line is among them. */
+  function indexRows(blocks) {
+    const flat = [];
+    for (const block of blocks) if (block.type === 'rows') flat.push(...block.rows);
+    const keys = new Map();
+    flat.forEach((row, i) => keys.set(rowKey(row), i));
+    flat.forEach((row, i) => {
+      if (row.t === 'ctx' && !row.past && !keys.has(`o${row.o}`)) keys.set(`o${row.o}`, i);
+    });
+    return { flat, keys };
+  }
+
   /** Rebuilds the flat row list and where each of the file's threads sits in it. */
   function indexFile(f) {
-    f.flat = [];
-    for (const block of f.blocks) if (block.type === 'rows') f.flat.push(...block.rows);
-    f.keys = new Map();
-    f.flat.forEach((row, i) => f.keys.set(rowKey(row), i));
-    f.flat.forEach((row, i) => {
-      if (row.t === 'ctx' && !f.keys.has(`o${row.o}`)) f.keys.set(`o${row.o}`, i);
-    });
+    Object.assign(f, indexRows(f.blocks));
     f.threadsAt = new Map();
     f.loose = [];
     for (const t of fileThreads(f)) {
@@ -239,11 +250,14 @@
   function quoteFor(t) {
     const f = t.path ? S.byPath.get(t.path) : null;
     if (!f || !f.flat) return t.quote || [];
-    const loc = locate(f, t);
+    // The agent gets the lines as they are in the whole change, whatever part of it is shown now.
+    const whole = f.blocks === f.allBlocks ? f : indexRows(f.allBlocks);
+    const source = locate(whole, t) ? whole : f;
+    const loc = locate(source, t);
     if (!loc) return t.quote || [];
     // For a long range, the lines next to the comment say the most.
     const from = Math.max(loc[0], loc[1] - 39);
-    return f.flat.slice(from, loc[1] + 1).map((row) => ({ t: row.t, s: row.s }));
+    return source.flat.slice(from, loc[1] + 1).map((row) => ({ t: row.t, s: row.s }));
   }
 
   function lineLabel(t, capital) {
@@ -472,10 +486,11 @@
 
   const threadPlace = (t) => (t.path ? `${t.path.slice(t.path.lastIndexOf('/') + 1)}, ${lineLabel(t)}` : 'the whole change');
 
-  /** The code a thread was written on, shown when the diff no longer has it. */
-  function oldCode(rows) {
+  /** The code a thread is about, when it is not in the lines shown. */
+  function quoted(rows, label) {
+    if (!rows.length) return '';
     const sign = { add: '+', del: '−', ctx: ' ' };
-    return h('pre', { class: 'old-code', role: 'group', 'aria-label': 'The code when you commented' }, rows.map((r) => h('span', {}, `${sign[r.t]} ${r.s}\n`)));
+    return h('pre', { class: 'old-code', role: 'group', 'aria-label': label }, rows.map((r) => h('span', {}, `${sign[r.t]} ${r.s}\n`)));
   }
 
   function threadEl(t) {
@@ -514,7 +529,8 @@
       );
       if (!t._open) return el;
     }
-    if (t.outdated && t.quote && t.quote.length) el.append(oldCode(t.quote));
+    if (t.outdated && t.quote && t.quote.length) el.append(quoted(t.quote, 'The code when you commented'));
+    else if (S.scope === 'since' && t.start && !t._loc) el.append(quoted(quoteFor(t), 'The code of this thread'));
     el.append(h('ol', { class: 'comments' }, t.comments.map((c) => commentEl(t, c))));
     if (t.resolved) return el;
 
@@ -637,7 +653,7 @@
     const kind = row.t === 'ctx' ? '' : ` ${row.t}`;
     const numOld = h('td', { class: `num bar${kind}` });
     const numNew = h('td', { class: `num${kind}` });
-    if (row.t === 'del') numOld.append(lineButton(idx, row.o));
+    if (row.t === 'del') numOld.append(row.past ? h('span', {}, String(row.o)) : lineButton(idx, row.o));
     else {
       if (row.t === 'ctx') numOld.append(h('span', {}, String(row.o)));
       numNew.append(lineButton(idx, row.n));
@@ -656,7 +672,7 @@
       if (!row) return [h('td', { class: `num blank${isLeft ? ' bar' : ''}` }), h('td', { class: `code blank${isLeft ? ' left' : ''}` })];
       const kind = row.t === 'ctx' ? '' : ` ${row.t}`;
       const num = h('td', { class: `num${isLeft ? ' bar' : ''}${kind}` });
-      if (row.t === 'ctx' && isLeft) num.append(h('span', {}, String(row.o)));
+      if (isLeft && (row.t === 'ctx' || row.past)) num.append(h('span', {}, String(row.o)));
       else num.append(lineButton(idx, isLeft ? row.o : row.n));
       const code = h('td', { class: `code${isLeft ? ' left' : ''}${kind}`, 'data-s': SIGN[row.t] });
       fillCode(code, row, f.lang, isLeft ? st.o : st.n, emph.get(row));
@@ -729,7 +745,7 @@
       const to = mode === 'first' ? Math.min(gap.to, gap.from + STEP - 1) : gap.to;
       const rows = [];
       shown = from;
-      for (let n = from; n <= to; n++) rows.push({ t: 'ctx', o: n + gap.delta, n, s: f.lines[n - 1] ?? '' });
+      for (let n = from; n <= to; n++) rows.push({ t: 'ctx', o: n + gap.delta, n, s: f.lines[n - 1] ?? '', past: f.blocks !== f.allBlocks });
       const next = f.blocks[at + 1];
       f.blocks.splice(
         at,
@@ -739,7 +755,9 @@
         { ...gap, from: to + 1 },
       );
     }
+    const whole = f.blocks === f.allBlocks;
     f.blocks = tidyBlocks(f.blocks);
+    if (whole) f.allBlocks = f.blocks;
     renderFile(f);
     if (!focused) return;
     // The button is gone, so the keyboard goes on from the first line it showed.
@@ -830,6 +848,7 @@
   }
 
   function fileMessage(f) {
+    if (S.scope === 'since' && f.since === 'same') return 'Not changed since your last review.';
     if (f.binary) return 'Binary file. Its content is not shown.';
     if (f.tooLarge) return 'This new file is larger than 1 MB and is not shown.';
     if (f.hunks.length > 0) return '';
@@ -855,7 +874,16 @@
     f.looseBox.replaceChildren(...loose);
   }
 
+  function renderStat(f) {
+    const { additions, deletions } = S.scope === 'since' && f.since ? (f.since === 'whole' ? f : f.since) : f;
+    f.stat.replaceChildren(
+      ...[additions ? h('span', { class: 'a' }, `+${additions}`) : '', deletions ? h('span', { class: 'd' }, `−${deletions}`) : ''],
+    );
+  }
+
   function fileHead(f) {
+    f.stat = h('span', { class: 'stat' });
+    renderStat(f);
     const slash = f.path.lastIndexOf('/');
     const path = h('h2', { class: 'path', title: f.path },
       h('bdi', {},
@@ -875,10 +903,7 @@
     return h('header', { class: 'file-head' },
       f.toggle,
       path,
-      h('span', { class: 'stat' },
-        f.additions ? h('span', { class: 'a' }, `+${f.additions}`) : null,
-        f.deletions ? h('span', { class: 'd' }, `−${f.deletions}`) : null,
-      ),
+      f.stat,
       tagText ? h('span', { class: 'tag' }, tagText) : null,
       f.heavy ? h('span', { class: 'tag' }, 'large diff') : null,
       h('span', { class: 'grow' }),
@@ -947,21 +972,61 @@
   /** What came back from the last review: how much is still open, and a way to go through it. */
   function renderRound() {
     const back = S.threads.filter(carried);
-    if (!back.length) return roundBox.replaceChildren();
+    if (!back.length && !S.since) return roundBox.replaceChildren();
     const open = back.filter((t) => !t.resolved);
     const replied = open.filter(answered).length;
-    const text = !open.length
+    const text = !back.length
+      ? ''
+      : !open.length
       ? 'Every thread is resolved.'
       : `${plural(open.length, 'open thread')}, ${replied === open.length ? 'answered' : replied ? `${replied} answered` : 'not answered'} by the agent.`;
+    const focused = roundBox.contains(document.activeElement) ? document.activeElement.dataset.scope : null;
+    const news = S.since ? S.files.filter((f) => f.since !== 'same').length : 0;
+    const scope = (name, label) =>
+      h('button', { type: 'button', dataset: { scope: name }, 'aria-pressed': String(S.scope === name), onclick: () => setScope(name) }, label);
     roundBox.replaceChildren(
       h('section', { class: 'note-block round' },
         h('h2', {}, 'From your last review'),
-        h('p', {}, text),
+        S.since
+          ? h('p', {},
+              news ? `${news} of ${plural(S.files.length, 'file')} changed since.` : 'No file changed since.',
+              S.since.gone.length ? ` No longer in the diff: ${S.since.gone.join(', ')}.` : '',
+            )
+          : null,
+        news ? h('div', { class: 'seg', role: 'group', 'aria-label': 'Changes shown' }, scope('all', 'All changes'), scope('since', 'Since last review')) : null,
+        text ? h('p', {}, text) : null,
         open.length
           ? h('button', { class: 'btn', type: 'button', onclick: () => goThread(sortedThreads().find((t) => carried(t) && !t.resolved)) }, 'Go to the first open thread')
           : null,
       ),
     );
+    if (focused) roundBox.querySelector(`[data-scope="${focused}"]`)?.focus({ preventScroll: true });
+  }
+
+  /** Shows the whole change, or only what is different from what the last review was about. */
+  function setScope(scope) {
+    if (S.scope === scope || !S.since) return;
+    S.scope = scope;
+    S.lastAnchor = null;
+    const reading = main.scrollTop > (S.files[0].el.parentElement.offsetTop || 0);
+    for (const f of S.files) {
+      // An open thread or a comment being written keeps its file in sight, also when the answer is that nothing had to change.
+      const busy = fileThreads(f).some((t) => !t.resolved) || (S.composer && S.composer.path === f.path);
+      f.hidden = scope === 'since' && f.since === 'same' && !busy;
+      f.el.hidden = f.hidden;
+      if (scope === 'all') f.blocks = f.allBlocks;
+      else if (f.since === 'same') f.blocks = [];
+      else if (f.since !== 'whole') f.blocks = f.sinceBlocks;
+      f.dirty = true;
+      renderStat(f);
+      indexFile(f);
+      syncFile(f);
+    }
+    const next = shownFiles().find((f) => f.idx >= S.current.idx) || shownFiles().at(-1);
+    if (reading) go(next);
+    else setCurrent(next);
+    renderRound();
+    renderSide();
   }
 
   function renderNotes() {
@@ -1044,21 +1109,22 @@
 
   let spyQueued = false;
   main.addEventListener('scroll', () => {
-    if (spyQueued || !S.files.length) return;
+    if (spyQueued || !S.files.length || !main.contains(S.files[0].el)) return;
     spyQueued = true;
     requestAnimationFrame(() => {
       spyQueued = false;
       if (main.scrollTop === jumpedTo) return;
       jumpedTo = -1;
       const y = main.scrollTop + 8;
+      const files = shownFiles(); // the hidden ones have no place
       let lo = 0;
-      let hi = S.files.length - 1;
+      let hi = files.length - 1;
       while (lo < hi) {
         const mid = (lo + hi + 1) >> 1;
-        if (S.files[mid].el.offsetTop <= y) lo = mid;
+        if (files[mid].el.offsetTop <= y) lo = mid;
         else hi = mid - 1;
       }
-      setCurrent(S.files[lo]);
+      setCurrent(files[lo]);
     });
   });
 
@@ -1071,6 +1137,7 @@
     if (listOpen()) setList(false);
     const f = t.path ? S.byPath.get(t.path) : null;
     if (f) {
+      if (f.hidden) setScope('all');
       S.collapsed.delete(f.path);
       f.near = true;
       syncFile(f);
@@ -1102,8 +1169,9 @@
   function commentOnRows(f, a, b) {
     const lo = Math.min(a, b);
     const hi = Math.max(a, b);
+    const rows = f.flat.slice(lo, hi + 1).filter((row) => row.t !== 'del' || !row.past);
     S.lastAnchor = { path: f.path, idx: hi };
-    openComposer(f, anchorOf(f.flat[lo]), anchorOf(f.flat[hi]));
+    openComposer(f, anchorOf(rows[0]), anchorOf(rows[rows.length - 1]));
   }
 
   main.addEventListener('mousedown', (e) => {
@@ -1233,7 +1301,8 @@
 
   function renderSide() {
     const panel = $('panel');
-    $('count-files').textContent = S.files.length;
+    const files = shownFiles();
+    $('count-files').textContent = files.length;
     $('count-comments').textContent = S.threads.length || '';
     for (const name of ['files', 'comments']) {
       $(`tab-${name}`).setAttribute('aria-selected', String(S.tab === name));
@@ -1268,7 +1337,7 @@
 
     const query = S.filter.trim().toLowerCase();
     if (query) {
-      const hits = S.files.filter((f) => f.path.toLowerCase().includes(query));
+      const hits = files.filter((f) => f.path.toLowerCase().includes(query));
       fillPanel(
         hits.length
           ? h('ul', { class: 'tree' }, hits.map((f) => leaf(f, f.path)))
@@ -1277,7 +1346,7 @@
       return;
     }
     const root = { dirs: new Map(), files: [] };
-    for (const f of S.files) {
+    for (const f of files) {
       let node = root;
       const parts = f.path.split('/');
       for (const part of parts.slice(0, -1)) {
@@ -1331,6 +1400,70 @@
     updateTop();
   }
 
+  // --- Code that changes during the review -----------------------------------------------------
+
+  /** Asks again and again, only while the page is looked at. A slow repository is asked less often. */
+  function watchCode() {
+    if (!api.changed) return;
+    let timer = 0;
+    let running = false;
+    const ask = async () => {
+      clearTimeout(timer);
+      if (running || document.hidden || S.phase !== 'review') return;
+      running = true;
+      const before = performance.now();
+      const now = await api.changed().catch(() => null); // when difficode is gone, saving says so
+      running = false;
+      if (now && S.phase === 'review') showChanged(now);
+      timer = setTimeout(ask, Math.max(4000, 10 * (performance.now() - before)));
+    };
+    document.addEventListener('visibilitychange', ask);
+    window.addEventListener('focus', ask);
+    timer = setTimeout(ask, 4000);
+  }
+
+  let changedKey = '';
+  function showChanged({ files, empty }) {
+    const key = JSON.stringify([files, empty]);
+    S.changed = files.length > 0;
+    if (key === changedKey) return;
+    changedKey = key;
+    const box = $('code-changed');
+    if (!files.length) return box.replaceChildren();
+    const names = files.slice(0, 2).map((p) => p.slice(p.lastIndexOf('/') + 1)).join(', ');
+    const text = h('p', {},
+      h('b', {}, 'The code has changed'),
+      empty ? '. Nothing is left to review.' : `: ${names}${files.length > 2 ? ` and ${files.length - 2} more` : ''}.`,
+    );
+    const load = async (e) => {
+      const button = e.currentTarget;
+      const unsaved = unfinishedCount();
+      if (unsaved && !button.dataset.sure) {
+        button.dataset.sure = '1';
+        button.textContent = 'Load anyway';
+        text.replaceChildren(`${plural(unsaved, 'comment box has', 'comment boxes have')} text you have not added. Loading drops it.`);
+        return;
+      }
+      button.disabled = true;
+      clearTimeout(saveTimer);
+      try {
+        await api.saveDraft(payload());
+        await api.refresh();
+        location.reload();
+      } catch (err) {
+        button.disabled = false;
+        text.replaceChildren(`The new code could not be loaded: ${err.message}`);
+      }
+    };
+    box.replaceChildren(
+      text,
+      h('div', { class: 'row-actions' },
+        empty ? null : h('button', { class: 'btn ink', type: 'button', onclick: load }, 'Load new code'),
+        h('button', { class: 'btn quiet', type: 'button', onclick: () => box.replaceChildren() }, 'Later'),
+      ),
+    );
+  }
+
   // --- Finishing ------------------------------------------------------------------------------
 
   const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
@@ -1357,6 +1490,7 @@
     const unsaved = unfinishedCount();
     if (unsaved) warn(`${plural(unsaved, 'comment box still has', 'comment boxes still have')} unsaved text, which will not be sent.`);
     const open = sent.filter((t) => !t.resolved).length;
+    if (S.changed) warn('The code has changed since you opened this page.');
     if (open && S.verdict === 'approve') recap.append(` ${plural(open, 'open thread does', 'open threads do')} not block the approval, and ${open === 1 ? 'comes' : 'come'} back in the next review.`);
   }
 
@@ -1658,7 +1792,7 @@
     switch (e.key) {
       case 'j':
       case 'k': {
-        const next = step(S.files, f, e.key === 'j' ? 1 : -1);
+        const next = step(shownFiles(), f, e.key === 'j' ? 1 : -1);
         if (next) go(next);
         break;
       }
@@ -1680,6 +1814,9 @@
         break;
       case 's':
         setView(S.view === 'split' ? 'unified' : 'split');
+        break;
+      case 'r':
+        setScope(S.scope === 'all' ? 'since' : 'all');
         break;
       case 't':
         window.DifficodeTheme.toggle();
@@ -1730,11 +1867,20 @@
 
     S.model = data.model;
     S.agentSummary = data.agentSummary || '';
+    S.since = data.since || null;
     S.files = data.model.files;
     S.files.forEach((f, idx) => {
       f.idx = idx;
       f.lang = HL.languageOf(f.path);
-      f.blocks = buildBlocks(f);
+      f.allBlocks = buildBlocks(f.hunks, !f.binary && f.status !== 'added' && f.status !== 'deleted' && f.hunks.length > 0);
+      f.blocks = f.allBlocks;
+      if (S.since) {
+        f.since = S.since.files[f.path];
+        if (f.since.hunks) {
+          for (const hunk of f.since.hunks) for (const row of hunk.rows) row.past = true;
+          f.sinceBlocks = buildBlocks(f.since.hunks, true);
+        }
+      }
       f.rowCount = f.hunks.reduce((sum, hunk) => sum + hunk.rows.length, 0);
       f.heavy = f.rowCount > HEAVY_ROWS;
       f.near = false;
@@ -1771,6 +1917,7 @@
     if (S.current && S.current.idx > 0) go(S.current);
     $('app').classList.remove('loading');
 
+    watchCode();
     if (data.phase === 'submitted') enterOutbox(data);
     else if (data.phase === 'sent') {
       S.markdown = data.markdown || '';
