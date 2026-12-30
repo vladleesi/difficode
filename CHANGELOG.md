@@ -7,6 +7,10 @@ Versions follow [Semantic Versioning](https://semver.org).
 From this version on, the options, the exit codes and the formats in [docs/format.md](docs/format.md) stay compatible
 until the next major version.
 
+- When a sandbox stops difficode, as the one of Codex does, it says what is missing instead of printing a stack trace. A
+  sandbox that blocks connections no longer makes `difficode wait` report an open review as ended.
+- When it runs through `npx`, difficode's hints say `npx difficode wait` and so on. Without uncommitted changes, it says
+  how to look at the last commit.
 - An open review page no longer gets in the way of your agent's `git add` or `git commit`. Its check for new code could
   hold git's lock for a moment, and the command then failed with `index.lock: File exists`.
 - A changed submodule is shown with any `diff.submodule` setting. With `log` it was missing.
