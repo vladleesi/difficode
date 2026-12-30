@@ -13,7 +13,7 @@ async function problems(page) {
 for (const colorScheme of ['light', 'dark']) {
   test.describe(colorScheme, () => {
     test.use({ colorScheme });
-    test('every screen passes the accessibility rules', async ({ page, review }) => {
+    test('the diff and its comments pass the accessibility rules', async ({ page, review }) => {
       expect(await problems(page), 'the diff').toEqual([]);
 
       await page.keyboard.press('c');
@@ -22,7 +22,12 @@ for (const colorScheme of ['light', 'dark']) {
       await page.keyboard.press('ControlOrMeta+Enter');
       await page.getByRole('button', { name: 'Split' }).click();
       expect(await problems(page), 'the split layout with a comment').toEqual([]);
+    });
 
+    test('the screens that end a review pass the accessibility rules', async ({ page, review }) => {
+      await page.keyboard.press('c');
+      await page.keyboard.type('Rename this.');
+      await page.keyboard.press('ControlOrMeta+Enter');
       await page.locator('#finish').click();
       expect(await problems(page), 'the finish dialog').toEqual([]);
       await page.getByRole('button', { name: 'Submit review' }).click();

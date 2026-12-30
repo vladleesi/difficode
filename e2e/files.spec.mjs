@@ -109,7 +109,8 @@ test('the page says so when the command has stopped, and keeps the text', async 
 test('a line stays one line, also when its number is long', async ({ page, review }) => {
   await review.edit({ 30: Array.from({ length: 1100 }, (_, i) => `more(${i});`).join('\n') });
   await page.evaluate(() => fetch('/api/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }));
-  await page.reload();
+  // The answer takes long on a slow machine, because git reads the code again for it.
+  await Promise.all([page.waitForResponse('**/api/review'), page.reload()]);
   const rows = file(page, 'app.js').locator('tr.row');
   await expect(rows.last()).toContainText('const n33');
   for (const layout of ['Unified', 'Split']) {
