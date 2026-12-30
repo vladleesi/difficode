@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { collect } from '../src/git.mjs';
-import { changesSince, keepSnapshot, takeSnapshot } from '../src/snapshot.mjs';
+import { changesSince, earlierLines, keepSnapshot, takeSnapshot } from '../src/snapshot.mjs';
 
 let tmp;
 let repo;
@@ -108,4 +108,29 @@ test('a rebase that stopped halfway is noticed', async () => {
   assert.equal((await collect(other, { target: 'main...HEAD' })).rebasing, false);
   assert.throws(() => run('rebase', 'main'));
   assert.equal((await collect(other, { target: 'main...HEAD' })).rebasing, true);
+});
+
+test('a change that reads the same is still a change', async () => {
+  const latin = (byte) => Buffer.from([0x61, byte, 10]);
+  await put('latin.txt', latin(0xa3));
+  await put('last.txt', 'end\n');
+  await symlink('last.txt', path.join(repo, 'link'));
+  const first = await session();
+  await keepSnapshot(dir);
+  const hashOf = (p) => first.model.files.find((f) => f.path === p).hash;
+  assert.deepEqual(await earlierLines(dir, 'last.txt', hashOf('last.txt')), ['end']);
+  assert.equal(await earlierLines(dir, 'last.txt', 'another'), null, 'a copy of other code');
+  assert.equal(await earlierLines(dir, 'link', hashOf('link')), null, 'not copied');
+  const list = path.join(dir, 'seen', 'files.json');
+  const current = await readFile(list, 'utf8');
+  const { files, ...rest } = JSON.parse(current);
+  for (const file of Object.values(files)) delete file.hash;
+  await writeFile(list, JSON.stringify({ ...rest, files }));
+  assert.deepEqual(await earlierLines(dir, 'last.txt', 'the hash of 0.6.1'), ['end'], 'after an update from a version that stored no hash');
+  await writeFile(list, current);
+
+  await put('latin.txt', latin(0xa5));
+  await put('last.txt', 'end');
+  const { since } = await session();
+  assert.deepEqual([since.files['latin.txt'], since.files['last.txt'], since.files.link], ['whole', 'whole', 'same']);
 });

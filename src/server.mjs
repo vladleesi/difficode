@@ -4,9 +4,9 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
-import { buildResult, formatMarkdown, normalizeReview } from './review.mjs';
+import { buildResult, formatMarkdown, normalizeReview, overLimit } from './review.mjs';
 import { openThreads, reconcileDraft } from './rounds.mjs';
-import { changesSince, keepSnapshot, takeSnapshot } from './snapshot.mjs';
+import { changesSince, earlierLines, keepSnapshot, takeSnapshot } from './snapshot.mjs';
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -40,17 +40,19 @@ function sameSecret(a, b) {
  * @param {object} options
  * @param {object} options.model the diff model from `collect`
  * @param {(path: string) => Promise<string[] | null>} options.readNewSide
+ * @param {string} [options.base] the commit the diff starts from
+ * @param {(draft: object) => Promise<boolean>} [options.continues] whether the work of a stored draft goes on here
  * @param {boolean} [options.rebasing] the review was opened in the middle of a rebase
- * @param {() => Promise<{ model, readNewSide, rebasing }>} [options.recollect] reads the same change again, as it is by then
+ * @param {() => Promise<{ model, readNewSide, base, continues, rebasing }>} [options.recollect] reads the same change again, as it is by then
  * @param {number} [options.context] unchanged lines around each change
  * @param {{ summary: string, threads: object[], replies?: object[] }} options.agent
  * @param {object} options.store session store
  * @param {string} options.uiDir directory with the page's files
  * @param {number} options.port preferred port; the next free one is used when it is taken
  * @param {number} options.undoSeconds how long a submitted review can be taken back
- * @returns {Promise<{ id, port, url, sent: Promise<{result, markdown}>, closed: Promise<void>, close(): void }>}
+ * @returns {Promise<{ id, port, url, sent: Promise<{result, markdown}>, closed: Promise<void>, close(): Promise<void> }>}
  */
-export async function startServer({ model, readNewSide, rebasing = false, recollect, context, agent, store, uiDir, port, undoSeconds }) {
+export async function startServer({ model, readNewSide, base, continues, rebasing = false, recollect, context, agent, store, uiDir, port, undoSeconds, command }) {
   const token = randomBytes(16).toString('hex');
   const cookieSecret = randomBytes(24).toString('hex');
   const id = randomBytes(4).toString('hex');
@@ -77,9 +79,30 @@ export async function startServer({ model, readNewSide, rebasing = false, recoll
   const closed = new Promise((resolve) => (resolveClosed = resolve));
 
   // The page's state as last saved. A reload within this session must get it back as well.
-  let { review: draft, parked } = await reconcileDraft(await store.readJson('draft.json'), model, agent, readNewSide);
+  const stored = await store.readJson('draft.json');
+  let { review: draft, parked } = await reconcileDraft(stored, model, agent, readNewSide, await roundOf(store.dir, stored, { base, continues }));
+  // Names what was saved last. A tab that does not know it would overwrite it with less. When this session starts with
+  // the review just as an earlier one left it, a tab of that session can go on, with what it could not save.
+  const newRevision = () => randomBytes(8).toString('hex');
+  const words = (review) => JSON.stringify([review.summary, review.threads]);
+  const untouched = typeof stored?.revision === 'string' && words(normalizeReview(stored, model)) === words(draft);
+  let revision = untouched ? stored.revision : newRevision();
+  let lastTab = null; // the tab that saved last knows its own review, also when it did not hear back
   const hashesOf = ({ files }) => Object.fromEntries(files.map((f) => [f.path, f.hash]));
   let hashes = hashesOf(model);
+
+  // The copy of the code that a stored draft belongs to is replaced now, so its threads move to the new code, unless one
+  // of them has no place there: then this may be the review of something else, and the next start looks again.
+  const placed = (t) => t?.end;
+  const changed = Object.entries(stored?.hashes ?? {}).some(([file, hash]) => hashes[file] !== hash);
+  if (changed && stored.branch === model.branch && stored.threads?.some?.(placed)) {
+    const known = await roundOf(store.dir, stored, { base, continues });
+    const moved = await reconcileDraft(await store.readJson('draft.json'), model, { threads: [] }, readNewSide, known);
+    const places = new Map(moved.review.threads.map((t) => [t.id, placed(t)]));
+    if (stored.threads.every((t) => !placed(t) || places.get(t.id))) {
+      await store.write('draft.json', { ...stored, ...moved.review, hashes, branch: model.branch, base, parked: moved.parked, revision }).catch(() => {});
+    }
+  }
 
   // Runs next to the start, so the link does not wait for it. Without a copy only the comparison is missing.
   const compare = () =>
@@ -87,15 +110,29 @@ export async function startServer({ model, readNewSide, rebasing = false, recoll
       .then(() => changesSince(store.dir, model, context))
       .catch(() => null);
   let since = compare();
-  const saveDraft = async (review) => {
-    await store.write('draft.json', { hashes, branch: model.branch, parked, ...review, savedAt: new Date().toISOString() });
+  /** What the next round has to know about the code of a draft. */
+  const about = () => ({ hashes, branch: model.branch, base, parked });
+  const writeDraft = (review, name) => store.write('draft.json', { ...about(), ...review, revision: name, savedAt: new Date().toISOString() });
+  const saveDraft = async (review, tab) => {
+    const next = newRevision();
+    await writeDraft(review, next);
     draft = review;
+    revision = next;
+    lastTab = typeof tab === 'string' ? tab : null;
+  };
+
+  // Requests that change the review go one after another, so what one of them checked still holds when it writes.
+  let last = Promise.resolve();
+  const inTurn = (work) => {
+    const mine = last.then(work);
+    last = mine.catch(() => {});
+    return mine;
   };
 
   function status() {
-    const body = { phase, error: lastError };
+    const body = { phase, error: lastError, revision };
     if (phase === 'submitted') body.msLeft = Math.max(0, sendAt - Date.now());
-    if (phase !== 'open') body.markdown = pending.markdown;
+    if (phase !== 'open') Object.assign(body, { markdown: pending.markdown, verdict: pending.review.verdict });
     return body;
   }
 
@@ -114,7 +151,7 @@ export async function startServer({ model, readNewSide, rebasing = false, recoll
       // On disk, keep only what the next round needs: the open threads, and which unchanged files were already viewed.
       const { viewed } = pending.review;
       const threads = openThreads(pending.review);
-      await store.write('draft.json', { hashes, branch: model.branch, parked, verdict: null, summary: '', viewed, threads });
+      await store.write('draft.json', { ...about(), verdict: null, summary: '', viewed, threads });
     } catch (err) {
       phase = 'open';
       lastError = `The review could not be saved to ${store.dir}: ${err.message}`;
@@ -135,11 +172,16 @@ export async function startServer({ model, readNewSide, rebasing = false, recoll
     lingerTimer = setTimeout(close, 300);
   }
 
-  function close() {
+  let closing = false;
+  async function close() {
+    closing = true;
+    await last; // a submit that is just being stored would start the countdown again
     clearTimeout(sendTimer);
+    await delivery; // a review on its way to the agent gets there, also when the session is ended right now
     clearTimeout(lingerTimer);
     server.close(() => resolveClosed());
     server.closeAllConnections();
+    await closed;
   }
 
   async function readBody(req) {
@@ -187,16 +229,18 @@ export async function startServer({ model, readNewSide, rebasing = false, recoll
     const fresh = await recollect();
     if (fresh.rebasing && !rebasing) throw new HttpError(409, 'A rebase is in progress. Try again when it is done.');
     if (fresh.model.files.length === 0) throw new HttpError(409, 'Nothing is left to review: the change is gone.');
-    const saved = { hashes, branch: model.branch, parked, ...draft };
-    const next = await reconcileDraft(saved, fresh.model, { threads: [] }, fresh.readNewSide);
-    await since; // two copies at once would mix
+    await since; // the copy of the code so far is complete then, and two at once would mix
+    const saved = { ...about(), ...draft };
+    const next = await reconcileDraft(saved, fresh.model, { threads: [] }, fresh.readNewSide, await roundOf(store.dir, saved, fresh));
     if (phase !== 'open') throw new HttpError(409, 'The review is already submitted.');
-    ({ model, readNewSide, rebasing = false } = fresh);
+    ({ model, readNewSide, base, rebasing = false } = fresh);
     ({ parked } = next);
     hashes = hashesOf(model);
     since = compare();
     draft = next.review; // the places of the threads belong to the new code, also when saving fails
-    await saveDraft(next.review);
+    revision = newRevision();
+    lastTab = null;
+    await writeDraft(draft, revision);
   }
 
   /** A page that is opened starts with the code as it is now. When that cannot be read, it gets what was there. */
@@ -204,16 +248,22 @@ export async function startServer({ model, readNewSide, rebasing = false, recoll
   async function freshen() {
     if (phase !== 'open' || !recollect) return;
     freshening ??= changedFiles()
-      .then(({ files, empty }) => (files.length && !empty ? refresh() : null))
+      .then(({ files, empty }) => (files.length && !empty ? inTurn(refresh) : null))
       .catch(() => {})
       .finally(() => (freshening = null));
     await freshening;
   }
 
-  /** Lines in a tab with older code are not the lines of this code, so nothing from it may be saved. */
-  function refuseOlder(body) {
-    if (body?.hash === undefined || body.hash === model.hash) return;
-    throw new HttpError(409, 'Newer code was loaded in another tab. Go on there, or reload this one.');
+  /** Every save replaces the whole review, so it has to come from a tab that knows this code and all comments so far. */
+  function check(body) {
+    if (closing) throw new HttpError(409, 'difficode is being ended.');
+    if (phase !== 'open') throw new HttpError(409, 'The review is already submitted.');
+    if (body?.hash !== undefined && body.hash !== model.hash) throw new HttpError(409, 'Newer code was loaded in another tab. Go on there, or reload this one.');
+    if (body?.revision !== undefined && body.revision !== revision && !(lastTab && body.tab === lastTab)) {
+      throw new HttpError(409, 'The review went on in another tab. Go on there, or copy what you wrote here and reload this one.');
+    }
+    const tooLong = overLimit(body);
+    if (tooLong) throw new HttpError(413, tooLong);
   }
 
   async function api(req, res, url) {
@@ -235,40 +285,47 @@ export async function startServer({ model, readNewSide, rebasing = false, recoll
         return endSoonIfSent();
       }
       case 'GET /api/changed':
-        return send(res, 200, { ...(await changedFiles()), hash: model.hash });
+        return send(res, 200, { ...(await changedFiles()), revision, hash: model.hash });
       case 'POST /api/refresh': {
         await readBody(req);
         if (phase !== 'open' || !recollect) throw new HttpError(409, 'The review is already submitted.');
-        await refresh();
+        await inTurn(refresh);
         return send(res, 200, { ok: true });
       }
       case 'GET /api/file': {
-        const lines = await readNewSide(url.searchParams.get('path') || '');
+        const name = url.searchParams.get('path') || '';
+        const lines = await readNewSide(name);
         if (!lines) throw new HttpError(404, 'This file has no readable text on the new side.');
+        // Its lines would not fit those on the page.
+        if ((await changedFiles()).files.includes(name)) throw new HttpError(409, 'it was changed. Load the new code first.');
         return send(res, 200, { lines });
       }
       case 'PUT /api/draft': {
-        if (phase !== 'open') throw new HttpError(409, 'The review is already submitted.');
         const body = await readBody(req);
-        refuseOlder(body);
-        const review = normalizeReview(body, model);
-        // The page sends no verdict until the reviewer picks one; keep that distinction.
-        if (body?.verdict == null) review.verdict = null;
-        await saveDraft(review);
-        return send(res, 200, { ok: true });
+        await inTurn(() => {
+          check(body);
+          const review = normalizeReview(body, model);
+          // The page sends no verdict until the reviewer picks one; keep that distinction.
+          if (body?.verdict == null) review.verdict = null;
+          return saveDraft(review, body?.tab);
+        });
+        return send(res, 200, { ok: true, revision });
       }
       case 'POST /api/submit': {
-        if (phase !== 'open') throw new HttpError(409, 'The review is already submitted.');
         const body = await readBody(req);
-        refuseOlder(body);
-        const review = normalizeReview(body, model);
-        const result = buildResult(review, model);
-        pending = { review, result, markdown: formatMarkdown(result) };
-        await saveDraft(review);
-        phase = 'submitted';
-        lastError = '';
-        sendAt = Date.now() + undoMs;
-        sendTimer = setTimeout(finalize, undoMs);
+        await inTurn(async () => {
+          check(body);
+          const review = normalizeReview(body, model);
+          const result = buildResult(review, model);
+          // A verdict that the page only suggested is open again after Undo.
+          await saveDraft(body?.guessed ? { ...review, verdict: null } : review, body?.tab);
+          pending = { review, result, markdown: formatMarkdown(result, command) };
+          phase = 'submitted';
+          lastError = '';
+          sendAt = Date.now() + undoMs;
+          clearTimeout(sendTimer);
+          sendTimer = setTimeout(finalize, undoMs);
+        });
         return send(res, 200, status());
       }
       case 'POST /api/undo': {
@@ -295,6 +352,7 @@ export async function startServer({ model, readNewSide, rebasing = false, recoll
     if (host !== `127.0.0.1:${listenPort}` && host !== `localhost:${listenPort}`) {
       throw new HttpError(403, 'Unexpected Host header.');
     }
+    if (!URL.canParse(req.url, `http://${host}`)) throw new HttpError(400, 'Not an address of this page.');
     const url = new URL(req.url, `http://${host}`);
 
     if (req.method === 'GET' && url.pathname === '/api/ping') return send(res, 200, { app: 'difficode', id });
@@ -356,6 +414,15 @@ export async function startServer({ model, readNewSide, rebasing = false, recoll
     close,
     /** For tests: the cookie a browser gets after opening the link. */
     cookie: `dc_${listenPort}=${cookieSecret}`,
+  };
+}
+
+/** What is known about the code of a stored draft, for `reconcileDraft`. */
+async function roundOf(dir, draft, { base, continues }) {
+  return {
+    earlier: (file, hash) => earlierLines(dir, file, hash),
+    sameBase: Boolean(base) && draft?.base === base,
+    sameWork: Boolean(draft && (await continues?.(draft))),
   };
 }
 

@@ -11,6 +11,7 @@ test('the keyboard stays where it was when something opens or closes', async ({ 
   await line.press('Enter');
   await page.keyboard.type('Not needed');
   await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
   await expect(line, 'after a comment is cancelled').toBeFocused();
 
   await line.press('Enter');
@@ -70,6 +71,7 @@ test('Escape that ends a word in an input method keeps the comment', async ({ pa
   const box = page.locator('.composer textarea');
   await box.evaluate((el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true })));
   await expect(box).toHaveValue('half a word');
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await expect(box).toHaveCount(0);
 });
@@ -173,6 +175,15 @@ test('high contrast mode still shows what is chosen', async ({ page, review, bro
   for (const selector of ['#finish', '.seg', '#filter']) {
     expect(await page.locator(selector).evaluate((el) => getComputedStyle(el).borderTopStyle), selector).toBe('solid');
   }
+  // The code under a selection: the system's own pair of colors, on added lines too.
+  const code = file(page, 'app.js').locator('td.code.add').first();
+  const plain = await fill('.leaf[aria-current]');
+  await page.mouse.move(0, 0);
+  await file(page, 'app.js').locator('td.num.add .ln').first().hover();
+  await page.mouse.down();
+  await expect(code).toHaveClass(/\bsel\b/);
+  expect(await code.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(plain);
+  await page.mouse.up();
 });
 
 test('a screen reader gets headings, names, and the countdown only once', async ({ page, review }) => {

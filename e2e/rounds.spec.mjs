@@ -44,10 +44,6 @@ test('open threads come back with the answers until they are resolved, also afte
   await expect(answered.locator('.anchor-note')).toHaveText('From your last review · Was on line 31, before the code changed');
   await expect(answered.locator('.old-code')).toContainText('const tax = total * 0.2;');
   await expect(answered.locator('.comment', { hasText: 'It is RATE now.' }).locator('.tag')).toHaveText('New');
-  for (const colorScheme of ['light', 'dark']) {
-    await page.emulateMedia({ colorScheme });
-    expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id), colorScheme).toEqual([]);
-  }
 
   await round.getByRole('button', { name: 'Go to the first open thread' }).click();
   await expect(answered).toBeFocused();
@@ -74,6 +70,20 @@ test('open threads come back with the answers until they are resolved, also afte
   await expect(page.locator('.thread')).toHaveCount(0);
   await expect(round).toContainText('changed since.');
   await expect(round).not.toContainText('thread');
+});
+
+test('threads from the last review pass the accessibility rules', async ({ page, review }) => {
+  await comment(page, 30, 'Rename total.');
+  await comment(page, 31, 'Name the rate.');
+  await send(page);
+  const { stdout } = await review.done;
+  await review.nextRound({ 30: 'const total = sum(30);', 31: 'const tax = total * RATE;' }, [{ thread: idOf(stdout, 'Name the rate.'), body: 'It is RATE now.' }]);
+  await expect(page.locator('.round')).toContainText('2 open threads, 1 answered by the agent.');
+  await expect(thread(page, 'Name the rate.').locator('.old-code')).toBeVisible();
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme });
+    expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id), colorScheme).toEqual([]);
+  }
 });
 
 test('a thread in a file that was already viewed is not hidden', async ({ page, review }) => {

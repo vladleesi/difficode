@@ -6,8 +6,17 @@ const VERDICTS = { approve: 'approved', changes: 'changes requested', comment: '
 const MAX_BODY = 20_000;
 const MAX_THREADS = 2_000;
 const MAX_COMMENTS = 200;
-const MAX_QUOTE_ROWS = 40;
+export const MAX_QUOTE_ROWS = 40;
 export const MAX_QUOTE_TEXT = 2_000;
+
+const BREAKS = { '\n': '\\n', '\r': '\\r', '\t': '\\t' };
+/** A name from the repository as inline code. It can hold line breaks and backticks, and must not pass for a part of the review. */
+function code(name) {
+  const plain = String(name).replace(/[\p{Cc}\u2028\u2029]/gu, (c) => BREAKS[c] ?? `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  const ticks = '`'.repeat(Math.max(0, ...[...plain.matchAll(/`+/g)].map((m) => m[0].length)) + 1);
+  const pad = plain.startsWith('`') || plain.endsWith('`') ? ' ' : '';
+  return `${ticks}${pad}${plain}${pad}${ticks}`;
+}
 
 const text = (value, max) => (typeof value === 'string' ? value.slice(0, max) : '');
 const id = (value) => (typeof value === 'string' && /^[\w-]{1,64}$/.test(value) ? value : null);
@@ -29,6 +38,28 @@ function quoteRows(value) {
   return rows;
 }
 
+/** Why a review is too large to be kept whole, or null. Said to the reviewer, because cutting it would lose words. */
+export function overLimit(input) {
+  const limit = `${MAX_BODY.toLocaleString('en-US')} characters`;
+  const long = (value) => typeof value === 'string' && value.trim().length > MAX_BODY;
+  if (long(input?.summary)) return `The summary is longer than ${limit}. Shorten it.`;
+  const threads = Array.isArray(input?.threads) ? input.threads : [];
+  if (threads.length > MAX_THREADS) return `There are more than ${MAX_THREADS} threads.`;
+  for (const t of threads) {
+    const comments = Array.isArray(t?.comments) ? t.comments : [];
+    const place = typeof t?.path === 'string' ? ` on ${t.path}` : '';
+    if (comments.length > MAX_COMMENTS) return `A thread${place} has more than ${MAX_COMMENTS} comments.`;
+    if (comments.some((c) => long(c?.body))) return `A comment${place} is longer than ${limit}. Shorten it, or split it in two.`;
+  }
+  return null;
+}
+
+/** Where a thread is, in words. A range can start on a removed line and end on an added one. */
+export function linesOf({ start, end }) {
+  if (start.side !== end.side) return `${start.side} line ${start.line} to ${end.side} line ${end.line}`;
+  return start.line === end.line ? `line ${end.line}` : `lines ${start.line}–${end.line}`;
+}
+
 /**
  * Keeps only well-formed data and paths that belong to this diff. Unknown fields are dropped.
  * A thread whose file left the diff keeps its comments as a general thread instead of vanishing.
@@ -44,7 +75,7 @@ export function normalizeReview(input, model) {
     if (!threadId || seen.has(threadId)) continue;
     const comments = [];
     for (const c of Array.isArray(raw.comments) ? raw.comments.slice(0, MAX_COMMENTS) : []) {
-      const body = text(c?.body, MAX_BODY).trim();
+      const body = text(typeof c?.body === 'string' ? c.body.trim() : '', MAX_BODY);
       const commentId = id(c?.id);
       if (!body || !commentId) continue;
       comments.push({
@@ -77,7 +108,7 @@ export function normalizeReview(input, model) {
   }
   return {
     verdict: Object.hasOwn(VERDICTS, source.verdict) ? source.verdict : 'comment',
-    summary: text(source.summary, MAX_BODY),
+    summary: text(typeof source.summary === 'string' ? source.summary.trimEnd() : '', MAX_BODY),
     viewed: Array.isArray(source.viewed) ? [...new Set(source.viewed.filter((p) => paths.has(p)))] : [],
     threads,
   };
@@ -90,12 +121,20 @@ export function threadsFromNotes(notes, model) {
   const threads = [];
   const replies = [];
   const skipped = [];
-  notes.forEach((note, index) => {
-    const body = text(note?.body, MAX_BODY).trim();
-    if (!body) return skipped.push(`#${index + 1}: no body`);
+  notes.forEach((entry, index) => {
+    // Agents often write null for a field they do not use.
+    let note = Object.fromEntries(Object.entries(entry ?? {}).filter(([, value]) => value !== null));
+    const say = (what) => skipped.push(`#${index + 1}: ${what}`);
+    const whole = typeof note.body === 'string' ? note.body.trim() : '';
+    const body = text(whole, MAX_BODY);
+    if (!body) return say('no body');
+    if (whole.length > MAX_BODY) say(`longer than ${MAX_BODY.toLocaleString('en-US')} characters, the rest is cut`);
+    if (note.thread !== undefined && !id(note.thread)) {
+      say('"thread" is not a thread id, shown as a general note');
+      note = { body };
+    }
     if (note.thread !== undefined) {
       const thread = id(note.thread);
-      if (!thread) return skipped.push(`#${index + 1}: "thread" is not a thread id`);
       // The same answer keeps its id, so opening the review again does not repeat it.
       const key = createHash('sha1').update(JSON.stringify([thread, body])).digest('hex').slice(0, 12);
       return replies.push({ thread, number: index + 1, comment: { id: `reply-${key}`, author: 'agent', body, at: 0 } });
@@ -120,10 +159,10 @@ export function threadsFromNotes(notes, model) {
       if (first && last && last.line >= first.line) {
         thread.start = first;
         thread.end = last;
-      }
+      } else if (note.line !== undefined || note.endLine !== undefined) say(`its lines are no lines of a file, shown on the whole of ${note.path}`);
     } else if (note.path !== undefined) {
       thread.outdated = String(note.path).slice(0, 300);
-      skipped.push(`#${index + 1}: ${thread.outdated} is not in this diff, shown as a general note`);
+      say(`${thread.outdated} is not in this diff, shown as a general note`);
     }
     threads.push(thread);
   });
@@ -131,14 +170,13 @@ export function threadsFromNotes(notes, model) {
 }
 
 function where(thread) {
-  if (!thread.path) return thread.outdated ? `General (was on \`${thread.outdated}\`)` : 'General';
+  if (!thread.path) return thread.outdated ? `General (was on ${code(thread.outdated)})` : 'General';
   if (!thread.start) {
-    return `\`${thread.path}\`${thread.outdated ? ` (was on ${thread.outdated})` : ''}`;
+    return `${code(thread.path)}${thread.outdated ? ` (was on ${thread.outdated})` : ''}`;
   }
   const { start, end } = thread;
   const side = start.side === 'old' && end.side === 'old' ? ' of the old file' : '';
-  const lines = start.line === end.line && start.side === end.side ? `line ${end.line}` : `lines ${start.line}–${end.line}`;
-  return `\`${thread.path}\` ${lines}${side}`;
+  return `${code(thread.path)} ${linesOf(thread)}${side}`;
 }
 
 const SIGN = { added: '+', removed: '-', context: ' ' };
@@ -210,8 +248,8 @@ export function buildResult(review, model) {
   };
 }
 
-/** The review as Markdown, written for the agent that will act on it. */
-export function formatMarkdown(result) {
+/** The review as Markdown, written for the agent that will act on it. `command` is how it can run difficode. */
+export function formatMarkdown(result, command = 'difficode') {
   const { files } = result;
   const out = [`# Code review: ${VERDICTS[result.verdict]}`, ''];
   out.push(
@@ -222,7 +260,7 @@ export function formatMarkdown(result) {
   else {
     out.push(
       `The reviewer viewed ${files.total - files.notViewed.length} of ${files.total} files. Not viewed: ` +
-        files.notViewed.map((p) => `\`${p}\``).join(', '),
+        files.notViewed.map(code).join(', '),
     );
   }
   out.push('');
@@ -234,36 +272,42 @@ export function formatMarkdown(result) {
     out.push(`## Open threads (${open.length})`, '');
     open.forEach((t, i) => out.push(...threadBlock(t, i + 1)));
   }
+  if (result.unansweredAgentNotes > 0) {
+    const count = result.unansweredAgentNotes;
+    out.push(`${count === 1 ? '1 of your notes' : `${count} of your notes`} got no reply and will not come back. Ask again if you still need an answer.`, '');
+  }
   if (resolved.length) {
     out.push(`## Resolved threads (${resolved.length})`, '', 'The reviewer marked these as settled. No action needed.', '');
     resolved.forEach((t, i) => out.push(...threadBlock(t, i + 1)));
   }
   if (!open.length && !resolved.length && !result.summary) out.push('No comments.', '');
-  if (result.unansweredAgentNotes > 0) {
-    const count = result.unansweredAgentNotes;
-    out.push(`${count} agent ${count === 1 ? 'note' : 'notes'} got no reply.`, '');
-  }
-  if (open.length) {
-    out.push('## Next round', '');
-    if (result.verdict === 'approve') out.push('The open threads do not block the approval.', '');
-    out.push(
-      'Open threads come back to the reviewer. Answer each one with what you did, or why not: write',
-      '`[{ "thread": "<id>", "body": "<answer>" }]` to a JSON file outside the repository and open the next review',
-      'with `--notes <file>`.',
-      '',
-    );
-  } else if (result.verdict === 'approve') {
+  if (result.verdict === 'approve') {
     // Commits end a review of uncommitted changes. A review of a branch goes on until the merge.
     const { from, to } = result.compare;
     const uncommitted = ['HEAD', 'empty tree'].includes(from) && ['working tree', 'staged changes'].includes(to);
     const [end, done] = uncommitted ? ['commit', 'committed'] : ['merge', 'merged'];
+    out.push(`## Until the ${end}`, '');
+    if (open.length) {
+      out.push(
+        'The open threads do not block the approval and need no review of their own. Answer them in your message. They',
+        'come back in the next review.',
+        '',
+      );
+    }
     out.push(
-      `## Until the ${end}`,
-      '',
       `If you change anything before the ${end}, open another review. The reviewer can then look at the new changes only.`,
       '',
-      `Once the work is ${done}, and not before, run \`difficode clean\`. It deletes the stored review and difficode's`,
-      'copies of the reviewed files, never the files of the project.',
+      `Once the work is ${done}, and not before, run \`${command} clean\`. It deletes the stored review and difficode's`,
+      `copies of the reviewed files, never the files of the project.${open.length ? ' Open threads are kept.' : ''}`,
+      '',
+    );
+  } else if (open.length) {
+    out.push(
+      '## Next round',
+      '',
+      'Open threads come back to the reviewer. Answer each one with what you did, or why not: write',
+      '`[{ "thread": "<id>", "body": "<answer>" }]` to a JSON file outside the repository and open the next review',
+      'with `--notes <file>`.',
       '',
     );
   }

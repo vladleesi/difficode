@@ -7,6 +7,14 @@ Versions follow [Semantic Versioning](https://semver.org).
 From this version on, the options, the exit codes and the formats in [docs/format.md](docs/format.md) stay compatible
 until the next major version.
 
+- When it runs through `npx`, difficode's hints say `npx difficode wait` and so on. Without uncommitted changes, it says
+  how to look at the last commit.
+- When a sandbox stops difficode, as the one of Codex does, it says what is missing and [how to allow it](docs/agents.md),
+  instead of printing a stack trace. A sandbox that blocks connections no longer makes `difficode wait` report an open
+  review as ended.
+- After an approval with open threads, the review no longer asks the agent for another round. It says when to run
+  `difficode clean`, as after every approval, and that notes without a reply do not come back.
+- When a new review replaces one that is still open, difficode says that the old link no longer works.
 - An open review page no longer gets in the way of your agent's `git add` or `git commit`. Its check for new code could
   hold git's lock for a moment, and the command then failed with `index.lock: File exists`.
 - A changed submodule is shown with any `diff.submodule` setting. With `log` it was missing.
@@ -15,6 +23,47 @@ until the next major version.
   of ports it keeps for itself.
 - After a restart of the computer, `difficode wait` no longer takes another program for the review that was open.
 - `difficode clean` no longer deletes anything while a busy session is slow to answer.
+
+Comments are safer:
+
+- A second tab no longer erases what you wrote in the first. It says that the review went on elsewhere and offers to load
+  it.
+- A comment is saved also when you reload or close the page right after adding it. Text you have not added yet is dropped
+  only after a question, and Escape or Cancel needs a second press for it.
+- When difficode stops while you write, keep the tab open. After a restart you can send the review from there, as long as
+  the code and the agent's notes are the same.
+- That changes are not being saved is now said where you can see it, however far you scrolled.
+- A comment of more than 20,000 characters is refused with the reason. Before, its end was cut without a word.
+- On macOS and Linux, a review that is being sent in the moment the session ends still reaches the agent.
+- A comment stays on its own line when others in the file read the same. When its code is gone, it says so instead of
+  moving to a line that looks alike.
+- Open threads come along when the agent creates a branch or commits without one. Threads that wait for another branch
+  are mentioned when a review starts.
+- Stored comments that are damaged or cannot be read are kept and reported, not overwritten.
+
+The review says what you meant:
+
+- "Approve" is no longer kept from an early look at the dialog. The suggestion follows your comments until you choose.
+- A change is no longer missing when the code above it contains a rare line separator or a lone carriage return.
+- A file that became a symlink is one file. New executables, and changes of a file's mode next to other changes, are named.
+- "Since last review" no longer misses a change of only the last line end, of a mode, or of bytes that are not UTF-8.
+- With `core.autocrlf`, as in Git for Windows, comments follow their lines, and `git add` alone is no change.
+- Hidden lines of a file that has changed meanwhile are not mixed with the older ones on the page.
+- Comments show all of their text around code in backticks.
+- In Safari, "Undo" has the keyboard after submitting, as in other browsers.
+
+For agents:
+
+- Two reviews started at the same time no longer leave a server that nobody can stop, and `difficode wait` goes on when
+  another review replaces the one it waits for.
+- `--summary` and `--notes` can read from a pipe with `--detach`. Notes with `null` fields or a byte order mark work, and
+  what does not fit is said.
+- `difficode stop` ends a review in the foreground with exit code 4, as documented, and not with 130.
+- `difficode stop` tells a review that is too busy to answer (exit code 3) from none at all (4).
+- An empty value, such as `--timeout ""`, is refused. It counted as 0.
+- `HTTP_PROXY` no longer hides an open review from `wait`, `stop` and `clean`.
+- `--staged` names files it leaves out because of merge conflicts.
+- A review of thousands of committed files opens in a second instead of a quarter of a minute.
 
 ## 0.6.1
 

@@ -15,7 +15,7 @@ const model = {
   ],
 };
 const none = { threads: [], replies: [] };
-const reconcile = (draft, { agent = none, lines = [], on = model } = {}) => reconcileDraft(draft, on, agent, async () => lines);
+const reconcile = (draft, { agent = none, lines = [], on = model, ...known } = {}) => reconcileDraft(draft, on, agent, async () => lines, known);
 const place = ({ start, end }) => [start?.line ?? null, end?.line ?? null];
 
 test('"viewed" and exact places survive only in files whose patch is the same', async () => {
@@ -37,12 +37,12 @@ test('"viewed" and exact places survive only in files whose patch is the same', 
   assert.equal((await reconcile(null)).review.verdict, null, 'no draft means no verdict chosen yet');
 });
 
-test('a thread follows its code to the closest place it is found', async () => {
+test('without a copy of the earlier code, a thread follows its code only when there is one place for it', async () => {
   const follow = async (t, lines) => (await reconcile({ hashes: {}, threads: [thread('t', t)] }, { lines })).review.threads[0];
   const block = { quote: add('val a = 1', 'val b = 2') };
   assert.deepEqual(place(await follow(block, ['x', 'val a = 1', 'val b = 2'])), [2, 3]);
   const twice = ['val a = 1', 'val b = 2', 'x', 'x', 'val a = 1', 'val b = 2'];
-  assert.deepEqual(place(await follow(block, twice)), [5, 6], 'the copy near the old place');
+  assert.deepEqual(place(await follow(block, twice)), [null, null], 'either copy could be the wrong one');
   assert.deepEqual(place(await follow(block, ['val a = 1', 'x', 'val b = 2'])), [null, null], 'a block that was split is not the same code');
   assert.deepEqual(place(await follow({ quote: add('}', '') }, ['}', ''])), [null, null], 'a lone brace says nothing');
   assert.deepEqual(place(await follow({ start: at(1), end: at(50), quote: add('last()') }, [...Array(59).fill('x'), 'last()'])), [11, 60], 'a long range keeps its length');
@@ -106,4 +106,63 @@ test('a stored draft is needed while it has open threads or text that was not se
   for (const draft of [{ summary: 'Half a thought' }, { threads: [sent('t1')] }, { threads: [], parked: { other: [sent('t1')] } }, { threads: [thread('t1', { resolved: true })] }]) {
     assert.equal(hasOpenWork(draft), true, JSON.stringify(draft));
   }
+});
+
+test('a thread stays on its own line when others read the same', async () => {
+  const before = ['switch (x) {', 'case 1:', 'break;', 'case 2:', 'break;', '}'];
+  const follow = async (lines, line, extra = {}) => {
+    const t = thread('t', { start: at(line), end: at(line), quote: add(before[line - 1]), ...extra });
+    const { review } = await reconcile({ hashes: { 'a.kt': 'h-before' }, threads: [t] }, { lines, earlier: async (_, hash) => (hash === 'h-before' ? before : null) });
+    return review.threads[0];
+  };
+  assert.deepEqual(place(await follow(['a', 'b', 'c', ...before], 5)), [8, 8], 'not the first break, which is closer to line 5 now');
+  assert.deepEqual(place(await follow(['new', ...before], 6)), [7, 7], 'also for a lone brace');
+  assert.deepEqual(place(await follow(['new', ...before], 5, { start: at(4), quote: [] })), [5, 6], 'a note without a quote');
+  const changed = await follow(before.with(4, 'return;'), 5);
+  assert.deepEqual([changed.start, changed.outdated], [null, 'line 5, before the code changed'], 'the other break was there before');
+  const moved = ['case 2:', 'unique();', 'x', 'y'];
+  const { review } = await reconcile(
+    { hashes: { 'a.kt': 'h' }, threads: [thread('t', { start: at(2), end: at(2), quote: add('unique();') })] },
+    { lines: ['x', 'y', 'case 2:', 'unique();'], earlier: async () => moved },
+  );
+  assert.deepEqual(place(review.threads[0]), [4, 4], 'code that moved is found');
+});
+
+test('a function moved below another one keeps its comment, although each of its lines alone could be the other one', async () => {
+  const load = ['function load() {', '  return read();', '}'];
+  const save = ['function save() {', '  return write();', '}'];
+  const earlier = async () => [...load, '', ...save, ''];
+  const draft = { hashes: { 'a.kt': 'h' }, threads: [thread('t', { start: at(1), end: at(3), quote: add(...load) })] };
+  const moved = await reconcile(draft, { lines: [...save, '', ...load, ''], earlier });
+  assert.deepEqual(place(moved.review.threads[0]), [5, 7]);
+  const twice = await reconcile(draft, { lines: [...save, '', ...load, '', ...load, ''], earlier });
+  assert.deepEqual(place(twice.review.threads[0]), [null, null], 'no guess between two copies');
+});
+
+test('a removed line keeps its number while the old file is the same, and is not looked for elsewhere', async () => {
+  const old = thread('t', { path: 'b.kt', start: at(8, 'old'), end: at(8, 'old'), quote: [{ t: 'del', s: 'drop()' }] });
+  const on = (rows) => ({ ...model, files: [{ path: 'b.kt', hash: 'new', hunks: [{ rows }] }] });
+  const follow = async (rows) => (await reconcile({ hashes: {}, threads: [old] }, { on: on(rows), sameBase: true })).review.threads[0];
+  assert.deepEqual((await follow([{ t: 'del', o: 8, s: 'drop()' }, { t: 'del', o: 65, s: 'drop()' }])).end, at(8, 'old'));
+  assert.equal((await follow([{ t: 'del', o: 65, s: 'drop()' }])).end, null, 'the removed line is back');
+});
+
+test('a file too large to be read whole is followed by the lines in its diff', async () => {
+  const t = thread('t', { path: 'b.kt', start: at(3), end: at(3), quote: add('take()') });
+  const { review } = await reconcileDraft({ hashes: {}, threads: [t] }, model, none, async () => null);
+  assert.deepEqual(place(review.threads[0]), [8, 8]);
+});
+
+test('threads come along to a branch that goes on with the same work', async () => {
+  const draft = { branch: 'main', hashes: {}, threads: [sent('general', { path: null, start: null, end: null })] };
+  const { review, parked } = await reconcile(draft, { on: { ...model, branch: 'feature' }, sameWork: true });
+  assert.deepEqual([review.threads.map((t) => t.id), parked], [['general'], {}]);
+});
+
+test('a damaged entry in a stored draft does not take the others with it', async () => {
+  const threads = [null, 'x', { id: 'a', comments: 'x' }, sent('b', { quote: [null] }), { ...sent('c'), comments: [null, ...sent('c').comments] }];
+  assert.deepEqual((await reconcile({ hashes: {}, threads })).review.threads.map((t) => t.id), ['b', 'c']);
+  assert.equal(hasOpenWork({ threads }), true);
+  const parked = { main: sent('x'), other: [sent('d')] };
+  assert.deepEqual((await reconcile({ branch: 'other', parked })).review.threads, [], 'also without a list of threads');
 });

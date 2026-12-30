@@ -1,6 +1,6 @@
 // Installs the packed package the way a user does and runs it by name from each shell on this system.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -63,6 +63,24 @@ test('a global install puts a working difficode on PATH for every shell', async 
         }
       });
     }
+
+    await t.test('npx, which leaves nothing on PATH, so every hint says npx', () => {
+      const npx = (...args) => {
+        const command = [...npmCommand(), 'exec', '--yes', '--offline', '--cache', path.join(tmp, 'cache'), '--package', path.join(tmp, filename), '--', 'difficode', ...args];
+        const { status, stdout, stderr } = spawnSync(command[0], command.slice(1), { cwd: repo, encoding: 'utf8', timeout: 60_000 });
+        return { status, stdout, stderr };
+      };
+      try {
+        const opened = npx('--detach', '--port', '0');
+        assert.equal(opened.status, 0, opened.stderr);
+        assert.match(opened.stderr, /then run `npx difficode wait`/);
+        const waited = npx('wait', '--timeout', '0');
+        assert.equal(waited.status, 3, waited.stderr);
+        assert.match(waited.stderr, /run `npx difficode wait` again/);
+      } finally {
+        assert.equal(npx('stop').status, 0);
+      }
+    });
   } finally {
     await rm(tmp, { recursive: true, force: true, maxRetries: 10 });
   }
