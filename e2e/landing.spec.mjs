@@ -107,6 +107,27 @@ test('the header stays in place and its links lead to their parts', async ({ pag
   }
 });
 
+test('the demo is a button in the header, and links that leave the page open a new tab', async ({ page, site }) => {
+  await page.goto(site);
+  const demo = page.getByRole('banner').getByRole('link', { name: /demo/i });
+  for (const width of [1440, 850, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(demo, `at ${width}`).toBeInViewport({ ratio: 1 });
+  }
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expect(demo).toBeHidden();
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await expect(demo, 'in the menu of a small phone').toBeInViewport({ ratio: 1 });
+  await expect(demo).toHaveAccessibleDescription('Opens in a new tab');
+  const links = await page.locator('a').evaluateAll((all) => all.map((a) => ({ to: a.getAttribute('href'), target: a.target, rel: a.rel })));
+  const inside = (to) => to.startsWith('#') || to === './';
+  expect(links.filter(({ to, target, rel }) => (inside(to) ? target !== '' : target !== '_blank' || rel !== 'noopener'))).toEqual([]);
+  // The demo itself is not part of this server, so any answer will do.
+  const [opened] = await Promise.all([page.waitForEvent('popup'), demo.click()]);
+  expect(opened.url()).toBe(`${site}demo/`);
+  expect(page.url()).toBe(site);
+});
+
 test('on a phone the links are in a menu that closes after a choice', async ({ page, site }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 390, height: 844 });

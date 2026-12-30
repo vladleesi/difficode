@@ -10,7 +10,10 @@ difficode opens the change in your browser. Comment on the lines, press send, an
 gets the review in its terminal and starts fixing. It works with Claude Code, Codex, OpenCode and any other
 agent that can run a command.
 
-**[Try it in your browser](https://vladleesi.dev/difficode/demo/)** with a sample change, without installing anything.
+[![Try the demo](docs/try-the-demo.svg)](https://vladleesi.dev/difficode/demo/)
+
+Review a sample change in your browser, without installing anything. More on the
+[website](https://vladleesi.dev/difficode/).
 
 ![In a terminal, Claude Code reports what it changed and gives a link. The change is reviewed in the browser and sent. Back in the terminal, Claude reads the review and fixes both threads.](docs/review.webp)
 
@@ -100,4 +103,7 @@ left open are kept. After it, the next review shows its whole change again.
 - [difficode compared with difit, Crit and Diffle](docs/compare.md)
 - [Work on difficode](CONTRIBUTING.md) and [report a security problem](SECURITY.md)
 
-[MIT](LICENSE). Google Sans Flex and JetBrains Mono are under the [SIL Open Font License](ui/fonts).
+## License
+
+difficode is free to use under the [MIT license](LICENSE). Its two typefaces, Google Sans Flex and JetBrains Mono, are
+under the [SIL Open Font License](ui/fonts).
