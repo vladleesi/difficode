@@ -2,6 +2,20 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.0.0
+
+From this version on, the options, the exit codes and the formats in [docs/format.md](docs/format.md) stay compatible
+until the next major version.
+
+- An open review page no longer gets in the way of your agent's `git add` or `git commit`. Its check for new code could
+  hold git's lock for a moment, and the command then failed with `index.lock: File exists`.
+- A changed submodule is shown with any `diff.submodule` setting. With `log` it was missing.
+- A repository that uses SHA-256 can be reviewed before its first commit.
+- When the system refuses a port, difficode takes another one, as it does for a port in use. Windows does this for ranges
+  of ports it keeps for itself.
+- After a restart of the computer, `difficode wait` no longer takes another program for the review that was open.
+- `difficode clean` no longer deletes anything while a busy session is slow to answer.
+
 ## 0.6.1
 
 There is no 0.6.0 on npm. Its release was stopped by a check, and everything in it is here.
