@@ -9,6 +9,9 @@ agent. ES modules, no build step.
 - Before a change is ready: `npm run coverage` and `npm run test:browser`. With only Chrome
   installed, run `BROWSER_CHANNEL=chrome npx playwright test --project=chromium`.
 - Every change of behavior comes with a test and, if users notice it, a line in `CHANGELOG.md`.
+- When a change in `ui/` changes what users see, record the video for `README.md` and the landing page again with
+  `npm run film`, look at the result, and put it in the same pull request. If a step in the video no longer fits
+  the page, update `scripts/film/record.mjs` first.
 - Commit subjects follow Conventional Commits. `main` changes only through a pull request that the
   owner merges. Release branches carry the full version, such as `release-0.2.0`.
 
