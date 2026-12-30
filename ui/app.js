@@ -16,6 +16,7 @@
   };
   const STEP = 20; // lines revealed per click on a long gap
   const SMALL_GAP = 40; // gaps up to this size open in one click
+  const LINE = 24; // height of a line in app.css, to keep room for files that are not drawn yet
   const HEAVY_ROWS = 1500; // larger diffs start collapsed
   const SENT_LABEL = { approve: 'Approved', changes: 'Changes requested', comment: 'Comments only' };
 
@@ -382,6 +383,7 @@
     const f = pathOrNull ? S.byPath.get(pathOrNull) : null;
     if (f) renderFile(f);
     else renderNotes();
+    queueFind();
     renderRound();
     renderSide();
     updateTop();
@@ -399,7 +401,7 @@
 
   function commentEl(t, c) {
     const editing = t._edit && t._edit.id === c.id;
-    const el = h('li', { class: 'comment' });
+    const el = h('li', { class: 'comment', dataset: { comment: c.id } });
     const tools = h('span', { class: 'tools' });
     // What the agent already got stays as it was sent.
     if (c.author === 'you' && !c.sent && !editing) {
@@ -576,7 +578,13 @@
     };
     const button = h('button', { class: 'btn ink', type: 'button', disabled: !c.text.trim(), onclick: add }, 'Add comment');
     return h('div', { class: 'composer' },
-      h('p', { class: 'range' }, lineLabel(c, true)),
+      h('p', { class: 'range' },
+        lineLabel(c, true),
+        // Said where it can be done right away, and never again after the first range.
+        c.start && lineLabel(c) === `line ${c.end.line}` && pref('ranges', '') !== 'known'
+          ? h('span', { class: 'drag-hint' }, ' · To include more lines, drag over their numbers')
+          : null,
+      ),
       textArea(
         { placeholder: 'Leave a comment', 'aria-label': `Comment on ${lineLabel(c)}`, value: c.text },
         (v) => {
@@ -772,7 +780,10 @@
     const col = (cls) => h('col', { class: cls });
     const table = h('table', { class: `diff ${split ? 'split' : 'unified'}`, 'aria-label': `Changes in ${f.path}` },
       h('colgroup', {}, split ? [col('num'), col(''), col('num'), col('')] : [col('num'), col('num'), col('')]),
+      h('thead', {}, h('tr', {}, (split ? ['Old line', 'Old code', 'New line', 'New code'] : ['Old line', 'New line', 'Code']).map((name) => h('th', { scope: 'col' }, h('span', { class: 'unseen' }, name))))),
     );
+    const last = f.flat[f.flat.length - 1];
+    table.style.setProperty('--digits', String(Math.max(last.o || 0, last.n || 0)).length);
     const tbody = h('tbody');
     table.append(tbody);
     f.cells = new Array(f.flat.length);
@@ -872,6 +883,7 @@
     const loose = f.loose.map(threadEl);
     if (S.composer && S.composer.path === f.path && !locate(f, S.composer)) loose.push(composerEl());
     f.looseBox.replaceChildren(...loose);
+    queueFind();
   }
 
   function renderStat(f) {
@@ -928,6 +940,7 @@
   }
 
   function toggleCollapsed(f) {
+    if (find.opened === f) find.opened = null; // from here on it is as the reviewer wants it
     if (S.collapsed.has(f.path)) S.collapsed.delete(f.path);
     else S.collapsed.add(f.path);
     syncFile(f);
@@ -1027,6 +1040,7 @@
     else setCurrent(next);
     renderRound();
     renderSide();
+    queueFind();
   }
 
   function renderNotes() {
@@ -1062,11 +1076,11 @@
     let room = window.innerHeight + 1200;
     for (const f of S.files) {
       f.near = room > 0;
-      room -= 44 + (S.collapsed.has(f.path) ? 0 : Math.min(f.rowCount, 400) * 20);
+      room -= 44 + (S.collapsed.has(f.path) ? 0 : Math.min(f.rowCount, 400) * LINE);
       f.looseBox = h('div', { class: 'file-threads' });
       f.tableBox = h('div');
       // Reserve roughly the table's height so the scrollbar is honest before the rows exist.
-      f.tableBox.style.minHeight = `${Math.min(f.rowCount, 400) * 20}px`;
+      f.tableBox.style.minHeight = `${Math.min(f.rowCount, 400) * LINE}px`;
       f.el = h('section', { class: 'file', id: `file-${f.idx}`, dataset: { idx: f.idx, path: f.path } },
         fileHead(f),
         h('div', { class: 'file-body' }, f.looseBox, f.tableBox),
@@ -1171,6 +1185,7 @@
     const hi = Math.max(a, b);
     const rows = f.flat.slice(lo, hi + 1).filter((row) => row.t !== 'del' || !row.past);
     S.lastAnchor = { path: f.path, idx: hi };
+    if (rows.length > 1) setPref('ranges', 'known');
     openComposer(f, anchorOf(rows[0]), anchorOf(rows[rows.length - 1]));
   }
 
@@ -1380,11 +1395,14 @@
     $('finish-count').textContent = count;
     $('view-unified').setAttribute('aria-pressed', String(S.view === 'unified'));
     $('view-split').setAttribute('aria-pressed', String(S.view === 'split'));
-    $('theme').setAttribute(
-      'aria-label',
-      window.DifficodeTheme.current() === 'dark' ? 'Switch to light theme' : 'Switch to dark theme',
-    );
+    nameTheme();
   }
+
+  function nameTheme() {
+    $('theme').setAttribute('aria-label', window.DifficodeTheme.current() === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
+  }
+  // theme.js listens too, and earlier, so the page already has the new theme here.
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', nameTheme);
 
   function setView(view) {
     if (S.view === view) return;
@@ -1399,6 +1417,215 @@
     if (anchor) main.scrollTop = anchor.el.offsetTop + Math.max(offset, 0);
     updateTop();
   }
+
+  // --- Search ---------------------------------------------------------------------------------
+
+  // The browser finds only what is drawn, and most of a large diff is not. This looks through the diff itself.
+  const MAX_HITS = 10_000;
+  const PAINT = 'highlights' in CSS && typeof Highlight === 'function';
+  const find = {
+    open: false,
+    hits: [], // in reading order: { f, i, name, from, to } in a file's name, { f, i, row, from, to } in code, { f, i, t, c } in a comment
+    at: -1,
+    from: [0, 0], // file and row the reviewer was at: the first match shown is the next one from there
+    opened: null, // a closed file that is open only to show a match
+    timer: 0,
+    queued: false,
+    back: null,
+  };
+  const pattern = () => {
+    const text = $('find-input').value;
+    return text ? new RegExp(text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'), 'giu') : null;
+  };
+
+  const nameOf = (f) => f.el.querySelector('.path');
+
+  function findHits() {
+    const re = pattern();
+    const hits = [];
+    if (!re) return hits;
+    const inThread = (f, i, t) => {
+      for (const c of t.comments) if (c.body.search(re) >= 0) hits.push({ f, i, t, c });
+    };
+    for (const t of S.threads) if (!t.path) inThread(null, -1, t);
+    for (const f of shownFiles()) {
+      for (const m of nameOf(f).textContent.matchAll(re)) hits.push({ f, i: -1, name: true, from: m.index, to: m.index + m[0].length });
+      f.loose.forEach((t) => inThread(f, -1, t));
+      for (let i = 0; i < f.flat.length; i++) {
+        const row = f.flat[i];
+        for (const m of row.s.matchAll(re)) hits.push({ f, i, row, from: m.index, to: m.index + m[0].length });
+        for (const t of f.threadsAt.get(i) || []) inThread(f, i, t);
+        if (hits.length >= MAX_HITS) return hits.slice(0, MAX_HITS);
+      }
+    }
+    return hits;
+  }
+
+  /** The places of a match in the text of an element, which highlighting may have cut into pieces. */
+  function rangesIn(el, spans) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const ranges = spans.map(() => new Range());
+    let pos = 0;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const end = pos + node.length;
+      spans.forEach(([from, to], k) => {
+        if (from >= pos && from < end) ranges[k].setStart(node, from - pos);
+        if (to > pos && to <= end) ranges[k].setEnd(node, to - pos);
+      });
+      pos = end;
+    }
+    return ranges.filter((r) => !r.collapsed);
+  }
+  const drawn = (f) => !f || (f.rendered && !f.dirty && !S.collapsed.has(f.path));
+  const commentOf = (hit) => document.querySelector(`[data-comment="${hit.c.id}"]`);
+  function rangesOf(hit) {
+    if (hit.name) return rangesIn(nameOf(hit.f), [[hit.from, hit.to]]);
+    if (!drawn(hit.f)) return [];
+    if (hit.row) return hit.f.cells[hit.i].tds.filter((td) => td.classList.contains('code')).flatMap((td) => rangesIn(td, [[hit.from, hit.to]]));
+    const text = commentOf(hit)?.querySelector('.text');
+    return text ? rangesIn(text, [...text.textContent.matchAll(pattern())].map((m) => [m.index, m.index + m[0].length])) : [];
+  }
+
+  function paintFind(everything) {
+    for (const el of document.querySelectorAll('.found')) el.classList.remove('found');
+    const now = find.hits[find.at];
+    if (PAINT) {
+      if (everything) {
+        const all = new Highlight();
+        for (const hit of find.hits) for (const range of rangesOf(hit)) all.add(range);
+        CSS.highlights.set('find', all);
+      }
+      const current = new Highlight(...(now ? rangesOf(now) : []));
+      current.priority = 1;
+      CSS.highlights.set('find-now', current);
+    } else if (now && now.name) nameOf(now.f).classList.add('found');
+    else if (now && drawn(now.f)) (now.row ? now.f.cells[now.i].tr : commentOf(now))?.classList.add('found');
+    const count = find.hits.length;
+    const where = !now ? '' : now.name ? `, the name of ${now.f.path}` : now.row ? `, ${now.f.path} line ${now.row.n ?? now.row.o}` : `, in a comment${now.f ? ` on ${now.f.path}` : ''}`;
+    $('find-count').replaceChildren(
+      ...(!$('find-input').value ? [] : !count ? ['No match'] : [`${find.at + 1} of ${count.toLocaleString('en')}${count === MAX_HITS ? '+' : ''}`, h('span', { class: 'unseen' }, where)]),
+    );
+    $('find-prev').disabled = $('find-next').disabled = !count;
+  }
+
+  /** Closes the file that was open only for a match, unless the reviewer started to write in it. */
+  function closeOpened(next) {
+    const f = find.opened;
+    if (!f || f === next) return;
+    find.opened = null;
+    if (S.composer && S.composer.path === f.path) return;
+    S.collapsed.add(f.path);
+    syncFile(f);
+  }
+
+  function goHit(at, everything = false) {
+    find.at = at;
+    const hit = find.hits[at];
+    closeOpened(hit && !hit.name ? hit.f : null);
+    if (!hit) return paintFind(true);
+    const { f, t } = hit;
+    if (f) find.from = [f.idx, hit.i];
+    // The name can be read while the file stays closed.
+    if (f && !hit.name && S.collapsed.has(f.path)) {
+      S.collapsed.delete(f.path);
+      find.opened = f;
+    }
+    if (f) {
+      // Files above are drawn first. Doing it later would push the match out of the window.
+      for (let i = f.idx, room = 1200 + main.clientHeight; i >= 0 && room > 0; i--) {
+        S.files[i].near = true;
+        syncFile(S.files[i]);
+        if (i < f.idx) room -= S.files[i].el.offsetHeight;
+      }
+      setCurrent(f);
+    }
+    if (t && t.resolved && !t._open) {
+      t._open = true;
+      rerender(t.path);
+    }
+    const el = hit.name ? f.el : hit.row ? f.cells[hit.i].tr : commentOf(hit);
+    if (el) el.scrollIntoView({ block: hit.name ? 'start' : 'center' });
+    jumpedTo = main.scrollTop;
+    paintFind(everything); // a file drawn just now asks for the rest itself
+  }
+
+  function runFind() {
+    clearTimeout(find.timer);
+    find.timer = 0;
+    find.hits = findHits();
+    const [file, row] = find.from;
+    const next = find.hits.findIndex(({ f, i }) => f && (f.idx > file || (f.idx === file && i >= row)));
+    goHit(find.hits.length ? Math.max(next, 0) : -1, true);
+  }
+  function stepFind(delta) {
+    if (find.timer) return runFind();
+    const count = find.hits.length;
+    if (count) goHit((find.at + delta + count) % count);
+  }
+
+  /** The page was drawn again or its threads changed. The match stays the same and nothing scrolls. */
+  function queueFind() {
+    if (!find.open || find.queued) return;
+    find.queued = true;
+    requestAnimationFrame(() => {
+      find.queued = false;
+      if (!find.open || find.timer) return;
+      const now = find.hits[find.at];
+      find.hits = findHits();
+      const same = now ? find.hits.findIndex((hit) => (now.c ? hit.c === now.c : hit.f === now.f && hit.row === now.row && hit.name === now.name && hit.from === now.from)) : -1;
+      find.at = same >= 0 ? same : Math.min(Math.max(find.at, 0), find.hits.length - 1);
+      paintFind(true);
+    });
+  }
+
+  function openFind() {
+    const input = $('find-input');
+    const picked = String(window.getSelection()).trim();
+    if (!find.open) {
+      find.open = true;
+      find.back = document.activeElement;
+      const f = S.current;
+      const top = main.getBoundingClientRect().top + 46;
+      const row = f && drawn(f) && f.cells ? f.cells.findIndex((cell) => cell && cell.tr.getBoundingClientRect().top >= top) : 0;
+      find.from = [f ? f.idx : 0, Math.max(row, 0)];
+      $('find').hidden = false;
+    }
+    if (picked && !picked.includes('\n') && !input.contains(document.activeElement)) input.value = picked;
+    input.focus();
+    input.select();
+    if (input.value) runFind();
+    else paintFind(true);
+  }
+
+  function closeFind() {
+    if (!find.open) return;
+    const now = find.hits[find.at];
+    clearTimeout(find.timer);
+    Object.assign(find, { open: false, hits: [], at: -1, timer: 0, opened: null });
+    paintFind(true);
+    $('find').hidden = true;
+    // The keyboard goes on from the match, or from where it was.
+    const line = now && now.name ? now.f.toggle : now && drawn(now.f) ? (now.row ? now.f.cells[now.i].tds.map((td) => td.querySelector('.ln')).find(Boolean) : commentOf(now)?.closest('.thread')) : null;
+    const back = line || (find.back?.isConnected && find.back !== document.body ? find.back : main);
+    back.focus({ preventScroll: true });
+  }
+
+  $('find-open').addEventListener('click', openFind);
+  $('find-close').addEventListener('click', closeFind);
+  $('find-prev').addEventListener('click', () => stepFind(-1));
+  $('find-next').addEventListener('click', () => stepFind(1));
+  $('find-input').addEventListener('input', () => {
+    clearTimeout(find.timer);
+    find.timer = setTimeout(runFind, 120);
+  });
+  $('find').addEventListener('keydown', (e) => {
+    if (composing(e)) return;
+    if (e.key === 'Escape') closeFind();
+    else if (e.key === 'Enter' && e.target === $('find-input') && !e.metaKey && !e.ctrlKey) stepFind(e.shiftKey ? -1 : 1);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  });
 
   // --- Code that changes during the review -----------------------------------------------------
 
@@ -1775,13 +2002,20 @@
       return;
     }
     if (S.phase !== 'review' || !S.model || document.querySelector('dialog[open]')) return;
+    const typing = e.target.closest('input, textarea, select, [contenteditable]');
+    // On a Mac, Ctrl+F moves the cursor in a text field.
+    if (e.key.toLowerCase() === 'f' && (e.metaKey || (e.ctrlKey && (MOD === 'Ctrl' || !typing))) && !e.shiftKey && !e.altKey) {
+      if (document.activeElement === $('find-input')) return; // the second time it is the browser's own search
+      e.preventDefault();
+      openFind();
+      return;
+    }
     // The first Escape in a filled search field empties it.
     if (e.key === 'Escape' && listOpen() && !e.target.value) {
       setList(false);
       $('side-toggle').focus();
       return;
     }
-    const typing = e.target.closest('input, textarea, select, [contenteditable]');
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !typing) {
       e.preventDefault();
       openFinish();
@@ -1832,6 +2066,7 @@
         break;
       case 'Escape':
         if (S.composer) closeComposer();
+        else closeFind();
         return;
       default:
         return;

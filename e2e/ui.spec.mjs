@@ -3,13 +3,11 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from './fixture.mjs';
 
 /** Breaks of WCAG 2.2 A and AA on the page as it is now, one readable line each. */
-async function problems(page, { dense = true } = {}) {
+async function problems(page) {
   // Short transitions blend colours, so they finish first.
   await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect.getTiming().duration < 1000).map((a) => a.finished.catch(() => {}))));
   const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-  // With a mouse, code lines are 20px tall and so are the line numbers; `c` and Tab reach a comment too.
-  const wanted = (v, n) => !(dense && v.id === 'target-size' && /Comment on line/.test(n.html));
-  return violations.flatMap((v) => v.nodes.filter((n) => wanted(v, n)).map((n) => `${v.id}: ${n.target.join(' ')} ${n.failureSummary.split('\n')[1]?.trim() ?? ''}`));
+  return violations.flatMap((v) => v.nodes.map((n) => `${v.id}: ${n.target.join(' ')} ${n.failureSummary.split('\n')[1]?.trim() ?? ''}`));
 }
 
 for (const colorScheme of ['light', 'dark']) {
@@ -43,18 +41,28 @@ test.describe('with a finger', () => {
   test('line numbers are large enough to tap', async ({ page, review, browserName }) => {
     const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
     test.skip(!coarse, `${browserName} does not report a finger here`);
-    expect(await problems(page, { dense: false })).toEqual([]);
+    expect(await problems(page)).toEqual([]);
   });
 });
 
-for (const [width, height] of [[375, 667], [768, 1024], [1440, 900]]) {
+for (const [width, height] of [[320, 640], [375, 667], [768, 1024], [1440, 900]]) {
   test(`nothing is cut off at ${width} by ${height}`, async ({ page, review }) => {
     await page.setViewportSize({ width, height });
     const fits = async (what) => {
       const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(wide, `${what} scrolls sideways`).toBeLessThanOrEqual(0);
     };
+    await page.keyboard.press('c');
+    await page.keyboard.type('The button counts this.');
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect(page.locator('#finish-count')).toHaveText('1');
     await fits('the diff');
+    await page.getByRole('button', { name: 'Search the diff' }).click();
+    await page.keyboard.type('const');
+    await expect(page.locator('#find-count')).toContainText(' of ');
+    await fits('the search');
+    for (const id of ['find-input', 'find-count', 'find-close', 'find-open']) await expect(page.locator(`#${id}`)).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
     await expect(page.locator('#finish')).toBeInViewport({ ratio: 1 });
     await page.locator('#finish').click();
     await fits('the finish dialog');

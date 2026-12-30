@@ -66,7 +66,6 @@ test('formatMarkdown gives the agent verdict, coverage and threads with their co
     model,
   );
   const result = buildResult(review, model);
-  assert.equal(result.verdictLabel, 'changes requested');
   assert.deepEqual(result.files.notViewed, ['b.kt']);
   assert.equal(result.unansweredAgentNotes, 1);
   const md = formatMarkdown(result);

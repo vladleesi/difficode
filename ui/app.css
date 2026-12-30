@@ -193,6 +193,7 @@ svg.i {
   background: var(--wash);
 }
 .btn.icon {
+  flex: none;
   inline-size: 32px;
   padding: 0;
   justify-content: center;
@@ -608,6 +609,61 @@ main:focus {
   box-shadow: var(--shadow);
   overflow-wrap: anywhere;
 }
+.find {
+  position: fixed;
+  z-index: 7;
+  inset: 106px 20px auto auto; /* under the top bar and the name of the file */
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-inline-size: calc(100% - 24px);
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--sheet);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 16%), 0 0 0 1px var(--line);
+}
+.find[hidden] {
+  display: none;
+}
+.find input {
+  flex: 1 1 240px;
+  inline-size: 240px;
+  min-inline-size: 0;
+  block-size: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--wash);
+}
+.find input::placeholder {
+  color: var(--soft);
+}
+.find-count {
+  position: relative;
+  flex: none;
+  min-inline-size: 92px; /* the buttons stay put while the numbers change */
+  padding-inline: 8px;
+  color: var(--soft);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+/* Underlined as well, so that a match does not depend on its color. */
+::highlight(find) {
+  background-color: var(--mark-soft);
+  color: var(--text);
+  text-decoration: underline;
+}
+::highlight(find-now) {
+  background-color: var(--mark);
+  color: var(--on-mark);
+  text-decoration: underline;
+}
+/* For browsers that cannot highlight a part of the text. */
+.found {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
 .tag.new {
   background: var(--mark);
   color: var(--on-mark);
@@ -789,15 +845,21 @@ table.diff {
   inline-size: 100%;
   border-collapse: collapse;
   table-layout: fixed;
-  font: 400 12.5px/20px var(--mono);
+  font: 400 12.5px/24px var(--mono); /* every line number is a button, and 24px is the least one may have */
   font-variant-ligatures: none;
   tab-size: 4;
 }
+/* The names of the columns are there for screen readers. */
+table.diff th {
+  position: relative;
+  padding: 0;
+  line-height: 0;
+}
 col.num {
-  inline-size: 50px;
+  inline-size: max(50px, var(--digits) * 1ch + 24px); /* room for the longest number and the plus */
 }
 tr.row {
-  block-size: 20px;
+  block-size: 24px;
 }
 td {
   padding: 0;
@@ -816,6 +878,7 @@ td.num > span {
   padding-inline-end: 10px;
 }
 .ln {
+  position: relative;
   display: block;
   inline-size: 100%;
   padding: 0 10px 0 0;
@@ -829,8 +892,8 @@ td.num > span {
 }
 .ln::before {
   content: "+";
-  float: inline-start;
-  padding-inline-start: 8px;
+  position: absolute; /* next to the number without ever pushing it to a second line */
+  inset-inline-start: 8px;
   font-weight: 700;
   visibility: hidden;
 }
@@ -1398,6 +1461,20 @@ legend {
   }
 }
 @media (max-width: 520px) {
+  .top {
+    gap: 8px;
+    padding-inline: 10px;
+  }
+  .top-actions {
+    gap: 2px;
+  }
+  #finish {
+    padding-inline: 10px;
+  }
+  .find {
+    inset-inline: 8px;
+  }
+  .brand span,
   .segments,
   #help-open,
   .outbox .hint {
@@ -1414,6 +1491,10 @@ legend {
 @media (hover: none) {
   .comment .tools {
     opacity: 1;
+  }
+  /* A finger scrolls the page instead. */
+  .drag-hint {
+    display: none;
   }
 }
 /* High contrast mode drops fills and shadows, so borders and the system's own highlight say the same. */
@@ -1447,11 +1528,12 @@ legend {
   .code .x {
     text-decoration: underline;
   }
-}
-/* A finger needs taller lines than a mouse does. */
-@media (pointer: coarse) {
-  table.diff {
-    line-height: 24px;
+  .find {
+    border: 1px solid;
+  }
+  ::highlight(find-now) {
+    background-color: Highlight;
+    color: HighlightText;
   }
 }
 @media (prefers-reduced-motion: reduce) {

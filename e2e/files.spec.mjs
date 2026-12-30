@@ -15,6 +15,14 @@ test.describe('with every kind of file', () => {
     await expect(file(page, 'new.js').locator('.tag')).toHaveText('new');
   });
 
+  test('the diff has the same order as the file tree', async ({ page, review }) => {
+    void review;
+    const tree = await page.locator('#panel .leaf').evaluateAll((list) => list.map((leaf) => leaf.title));
+    expect(tree).toEqual(await page.locator('.file').evaluateAll((list) => list.map((el) => el.dataset.path)));
+    expect(tree[0]).toBe('src/lib/after.js');
+    expect(tree.at(-1)).toBe('new.js');
+  });
+
   test('folders close and open, and keep the keyboard', async ({ page, review }) => {
     void review;
     const folder = page.getByRole('button', { name: 'src/lib', exact: true });
@@ -96,4 +104,50 @@ test('the page says so when the command has stopped, and keeps the text', async 
   await page.unroute('**/api/**');
   await page.getByRole('button', { name: 'Submit review' }).click();
   await expect(page.getByRole('heading', { name: 'Review submitted' })).toBeVisible();
+});
+
+test('a line stays one line, also when its number is long', async ({ page, review }) => {
+  await review.edit({ 30: Array.from({ length: 1100 }, (_, i) => `more(${i});`).join('\n') });
+  await page.evaluate(() => fetch('/api/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }));
+  await page.reload();
+  const rows = file(page, 'app.js').locator('tr.row');
+  await expect(rows.last()).toContainText('const n33');
+  for (const layout of ['Unified', 'Split']) {
+    await page.getByRole('button', { name: layout }).click();
+    const heights = await rows.evaluateAll((list) => [...new Set(list.map((tr) => Math.round(tr.getBoundingClientRect().height)))]);
+    expect(heights, layout).toEqual([24]);
+    // Six digits are as long as it gets in a file that can still be read.
+    const fits = await file(page, 'app.js').locator('table').evaluate((table) => {
+      table.style.setProperty('--digits', 6);
+      const button = [...table.querySelectorAll('.ln')].pop();
+      button.textContent = '123456';
+      return button.scrollWidth <= button.clientWidth && button.closest('tr').getBoundingClientRect().height === 24;
+    });
+    expect(fits, `${layout}, six digits`).toBe(true);
+  }
+});
+
+test('the comment box says how to include more lines, until it was done once', async ({ page, review }) => {
+  void review;
+  const line = (n) => file(page, 'app.js').getByRole('button', { name: `Comment on line ${n}`, exact: true }).last();
+  const hint = page.getByText('To include more lines, drag over their numbers');
+  await page.keyboard.press('c');
+  await expect(page.locator('.composer')).toContainText('Whole file');
+  await expect(hint, 'a file has no lines to add').toHaveCount(0);
+  await line(32).click();
+  await expect(hint).toBeVisible();
+  await page.locator('.composer textarea').fill('About these two');
+
+  const [from, to] = [await line(32).boundingBox(), await line(33).boundingBox()];
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await expect(page.locator('.composer')).toContainText('Lines 32–33');
+  await expect(page.locator('.composer textarea'), 'the text stays').toHaveValue('About these two');
+  await expect(hint).toHaveCount(0);
+
+  await line(28).click();
+  await expect(page.locator('.composer')).toContainText('Line 28');
+  await expect(hint, 'known by now').toHaveCount(0);
 });

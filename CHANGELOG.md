@@ -2,6 +2,22 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.5.0
+
+- `Ctrl F` (`⌘F` on a Mac) searches the whole diff, its file names and its comments. It also looks into files that are
+  closed or far down, which the browser's own search misses. Press it again for the browser's own search.
+- The formats an agent can rely on are described in [docs/format.md](docs/format.md) and carry a version. **The JSON
+  review changed for this:** it has `formatVersion`, comments are by `reviewer` instead of `you`, quoted lines have
+  `type` and `text` instead of `t` and `s`, times are ISO dates, `sent` is now `sentBefore` and always there, and
+  `verdictLabel` is gone. The Markdown review is the same.
+- Lines are 24px high, so that every line number is large enough to hit, and screen readers hear the names of the
+  columns.
+- The theme button keeps the right name when the system changes its theme.
+- The top bar fits on narrow phones.
+- The comment box says that dragging over line numbers includes more lines, until you have done it once.
+- The diff has the same order as the file list: folders first, then files.
+- Lines from number 1000 on no longer take twice the height.
+
 ## 0.4.0
 
 - "Since last review" shows only what changed after your last review, compared with the code you saw then. Files with

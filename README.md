@@ -41,6 +41,7 @@ difficode --staged       # staged changes
   when you ask.
 - **Changed your mind?** You have 10 seconds to undo after you submit, or send it
   right away and close the tab.
+- **Search** the whole diff with `Ctrl F` or `⌘F`, also the files the browser's own search misses.
 
 Press `?` for the keyboard shortcuts. There is a dark theme too.
 
@@ -62,8 +63,8 @@ already in there.
 
 The review comes back as Markdown, with the code next to every comment, or as JSON with
 `--format json`. Your agent can explain itself too: `--summary` adds a text above the diff and
-`--notes` puts questions on single lines or answers your open threads. `difficode --help` has the
-rest.
+`--notes` puts questions on single lines or answers your open threads.
+[The formats](docs/format.md) are documented and versioned. `difficode --help` has the rest.
 
 ## It stays on your machine
 
