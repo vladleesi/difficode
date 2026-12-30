@@ -1,0 +1,15 @@
+name: Something is missing
+description: A review you wanted to do and could not, or that took too long.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: situation
+    attributes:
+      label: What were you trying to do?
+      description: The situation helps more than a finished design.
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: What do you do now instead?

@@ -104,9 +104,10 @@
         <nav aria-label="Main">
           <button type="button" class="menu-button" popovertarget="menu">Menu</button>
           <ul id="menu" popover>
+            <li class="menu-demo"><a class="button demo" href="demo/" target="_blank" rel="noopener" aria-describedby="new-tab">Try the demo</a></li>
             <li><a href="#features">Features</a></li>
             <li><a href="#agent">Agent setup</a></li>
-            <li><a href="https://github.com/vladleesi/difficode">GitHub</a></li>
+            <li><a href="https://github.com/vladleesi/difficode" target="_blank" rel="noopener" aria-describedby="new-tab">GitHub</a></li>
           </ul>
         </nav>
         <div class="bar-end">
@@ -114,7 +115,8 @@
             <svg class="moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8Z"/></svg>
             <svg class="sun" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M3.5 12.5l1.1-1.1M11.4 4.6l1.1-1.1"/></svg>
           </button>
-          <a class="button" href="#install">Install</a>
+          <a class="button demo" href="demo/" target="_blank" rel="noopener" aria-describedby="new-tab"><span class="long">Try the demo</span><span class="short">Demo</span></a>
+          <a class="button install" href="#install">Install</a>
         </div>
       </div>
     </header>
@@ -126,8 +128,8 @@
             <h1>Review your coding agent's changes in the browser.</h1>
             <p class="lead">Run <code>difficode</code> in the repository and open the link it prints. Comment on lines, submit, and the review is printed in the agent's terminal.</p>
             <div class="command">
-              <code id="install-command">npm install -g difficode</code>
-              <button type="button" class="copy" data-copy="install-command" aria-label="Copy the install command">Copy</button>
+              <code id="install-command">npx difficode</code>
+              <button type="button" class="copy" data-copy="install-command" aria-label="Copy the command">Copy</button>
             </div>
             <p class="note">Needs Node 20.12 or newer and git.</p>
           </div>
@@ -138,7 +140,7 @@
               <video controls muted loop playsinline preload="none" width="1200" height="750" poster="poster.webp" aria-label="A review with Claude Code" aria-describedby="film-text">
                 <source src="review.webm#t=6.8" type='video/webm; codecs="av01.0.08M.08"'>
                 <source src="review.mp4#t=6.8" type="video/mp4">
-                <a href="review.mp4">Download the video</a>
+                <a href="review.mp4" target="_blank" rel="noopener" aria-describedby="new-tab">Download the video</a>
               </video>
             </div>
             <p id="film-text">A review with Claude Code. The waiting is cut out.</p>
@@ -221,13 +223,13 @@
       <section class="agent" id="agent" aria-labelledby="agent-title">
         <div class="wrap">
           <div class="agent-head">
-            <h2 id="agent-title">Set up your agent with one paste</h2>
-            <p>Any agent that reads <code>AGENTS.md</code> or <code>CLAUDE.md</code> can ask you for a review. With <a class="whole" href="https://github.com/vladleesi/agent-guidelines">agent-guidelines</a> 4.14.1 or newer it already does.</p>
+            <h2 id="agent-title">Set up your agent once</h2>
+            <p>Install the skill with <code>npx skills add vladleesi/difficode</code>, or paste the text below to be asked after every change. There are <a href="https://github.com/vladleesi/difficode/blob/main/docs/agents.md" target="_blank" rel="noopener" aria-describedby="new-tab">guides for Claude Code, Codex and OpenCode</a>. With <a class="whole" href="https://github.com/vladleesi/agent-guidelines" target="_blank" rel="noopener" aria-describedby="new-tab">agent-guidelines</a> 4.14.1 or newer it already does.</p>
           </div>
           <div class="papers">
             <div class="paper">
               <div class="paper-head"><h3>Paste into AGENTS.md</h3><button type="button" class="copy" data-copy="agent-text" aria-label="Copy the text for AGENTS.md">Copy</button></div>
-              <p class="mono" id="agent-text">When a change is ready for review, run `difficode --detach`, then start `difficode wait` in the background. End your message with a short report and the link, so I can open it. If you can't run commands in the background, send me the link in a message before you wait. If `difficode wait` exits with code 3, run it again. When the review arrives, act on it: "approved" means continue, "changes requested" means fix every open thread first, and "comments only" means answer the questions before changing code. If you change anything after an approval, open another review before the commit. Run `difficode clean` only after the approved change is committed, or merged if I reviewed a whole branch.</p>
+              <p class="mono" id="agent-text">When a change is ready for review, run `difficode --detach`, then start `difficode wait` in the background. End your message with a short report and the link, so I can open it. If you can't run commands in the background, send me the link in a message before you wait. If `difficode wait` exits with code 3, run it again. Code 4 means there is no review, so ask me. When the review arrives, act on it: "approved" means continue, but not commit or push unasked, "changes requested" means fix every open thread first, and "comments only" means answer the questions before changing code. If you change anything after an approval, open another review before the commit. Run `difficode clean` only after the approved change is committed, or merged if I reviewed a whole branch.</p>
             </div>
             <div class="paper">
               <div class="paper-head"><h3>What your agent gets after your review</h3></div>
@@ -252,7 +254,7 @@
           <div class="answers">
             <div>
               <h3>Which coding agents does it work with?</h3>
-              <p>Any agent that can run a command in your terminal, such as Claude Code or Codex. difficode is a plain command that prints the review as Markdown, or as JSON with <code class="whole">--format json</code>.</p>
+              <p>Any agent that can run a command in your terminal, such as Claude Code, Codex or OpenCode. difficode is a plain command that prints the review as Markdown, or as JSON with <code class="whole">--format json</code>.</p>
             </div>
             <div>
               <h3>How is it different from a pull request?</h3>
@@ -267,8 +269,8 @@
               <p>Yes. Run <code>difficode</code> in any git repository to read your own changes before you commit them. The review is printed in your terminal.</p>
             </div>
             <div>
-              <h3>What does it cost?</h3>
-              <p>Nothing. difficode is open source under the MIT license.</p>
+              <h3>How does it compare with other tools?</h3>
+              <p>It is free, open source and does one thing: it reviews local changes in rounds. <a href="https://github.com/vladleesi/difficode/blob/main/docs/compare.md" target="_blank" rel="noopener" aria-describedby="new-tab">The comparison</a> with difit, Crit and Diffle also says when to pick one of them.</p>
             </div>
             <div>
               <h3>How do I update it?</h3>
@@ -294,14 +296,15 @@
           </ul>
         </div>
         <ul class="links">
-          <li><a href="https://github.com/vladleesi/difficode">GitHub</a></li>
-          <li><a href="https://www.npmjs.com/package/difficode">npm</a></li>
-          <li><a href="https://github.com/vladleesi/difficode/releases">Releases</a></li>
-          <li><a href="https://github.com/vladleesi/difficode/issues">Issues</a></li>
-          <li><a href="https://github.com/vladleesi/difficode/blob/main/LICENSE">MIT license</a></li>
+          <li><a href="https://github.com/vladleesi/difficode" target="_blank" rel="noopener" aria-describedby="new-tab">GitHub</a></li>
+          <li><a href="https://www.npmjs.com/package/difficode" target="_blank" rel="noopener" aria-describedby="new-tab">npm</a></li>
+          <li><a href="https://github.com/vladleesi/difficode/releases" target="_blank" rel="noopener" aria-describedby="new-tab">Releases</a></li>
+          <li><a href="https://github.com/vladleesi/difficode/issues" target="_blank" rel="noopener" aria-describedby="new-tab">Issues</a></li>
+          <li><a href="https://github.com/vladleesi/difficode/blob/main/LICENSE" target="_blank" rel="noopener" aria-describedby="new-tab">MIT license</a></li>
         </ul>
       </div>
     </footer>
     <p class="unseen" id="said" role="status"></p>
+    <p id="new-tab" hidden>Opens in a new tab</p>
   </body>
 </html>

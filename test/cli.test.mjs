@@ -669,6 +669,18 @@ test('a reader that stops early, an option after --, and an empty value', { skip
   }
 });
 
+test('every name a system has for a reader that is gone counts as one, and a full disk does not', async () => {
+  const repo = await makeRepo('gone');
+  const failing = (code) => `process.stdout._write = (chunk, encoding, done) => done(Object.assign(new Error('write ${code}'), { code: '${code}' }));`;
+  for (const code of ['EPIPE', 'ENOTCONN', 'ECONNRESET', 'EOF']) {
+    const run = await sandboxed(repo, failing(code), '--version');
+    assert.deepEqual([run.code, run.stderr], [0, ''], code);
+  }
+  const full = await sandboxed(repo, failing('ENOSPC'), '--version');
+  assert.notEqual(full.code, 0);
+  assert.match(full.stderr, /ENOSPC/);
+});
+
 test('open threads come along to a new branch, and wait for theirs when other work is reviewed', async () => {
   const repo = await makeRepo('branch');
   const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, stdio: 'pipe' });

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="190" height="48" viewBox="0 0 190 48" role="img" aria-label="Try the demo">
+  <rect width="190" height="48" rx="24" fill="#ffd633"/>
+  <text x="82" y="30" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="17" font-weight="600" fill="#1b1a10">Try the demo</text>
+  <path d="M146 24h16m-6.5-6.5L162 24l-6.5 6.5" fill="none" stroke="#1b1a10" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

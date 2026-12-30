@@ -17,15 +17,15 @@ const test = base.extend({
 const video = (page) => page.locator('.player video');
 const time = (page) => video(page).evaluate((v) => v.currentTime);
 
-test('the install command is shown and can be copied', async ({ page, site, browserName }) => {
+test('the command is shown and can be copied', async ({ page, site, browserName }) => {
   const copy = page.locator('.hero .copy');
   await page.goto(site);
-  await expect(page.locator('#install-command')).toHaveText('npm install -g difficode');
+  await expect(page.locator('#install-command')).toHaveText('npx difficode');
   if (browserName === 'chromium') await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await copy.click();
   await expect(copy).toHaveText(/Copied|Selected/);
   if (browserName === 'chromium') {
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('npm install -g difficode');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('npx difficode');
   }
   await expect(copy).toHaveText('Copy');
 });
@@ -100,11 +100,32 @@ test('links in the page scroll smoothly, or jump with reduced motion', async ({ 
 test('the header stays in place and its links lead to their parts', async ({ page, site }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(site);
-  for (const [link, title] of [['Features', 'Reads like a pull request'], ['Agent setup', 'Set up your agent with one paste'], ['Install', 'Install difficode and read the next change']]) {
+  for (const [link, title] of [['Features', 'Reads like a pull request'], ['Agent setup', 'Set up your agent once'], ['Install', 'Install difficode and read the next change']]) {
     await page.getByRole('banner').getByRole('link', { name: link }).click();
     await expect(page.getByRole('heading', { name: title })).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole('banner')).toBeInViewport({ ratio: 1 });
   }
+});
+
+test('the demo is a button in the header, and links that leave the page open a new tab', async ({ page, site }) => {
+  await page.goto(site);
+  const demo = page.getByRole('banner').getByRole('link', { name: /demo/i });
+  for (const width of [1440, 850, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(demo, `at ${width}`).toBeInViewport({ ratio: 1 });
+  }
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expect(demo).toBeHidden();
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await expect(demo, 'in the menu of a small phone').toBeInViewport({ ratio: 1 });
+  await expect(demo).toHaveAccessibleDescription('Opens in a new tab');
+  const links = await page.locator('a').evaluateAll((all) => all.map((a) => ({ to: a.getAttribute('href'), target: a.target, rel: a.rel })));
+  const inside = (to) => to.startsWith('#') || to === './';
+  expect(links.filter(({ to, target, rel }) => (inside(to) ? target !== '' : target !== '_blank' || rel !== 'noopener'))).toEqual([]);
+  // The demo itself is not part of this server, so any answer will do.
+  const [opened] = await Promise.all([page.waitForEvent('popup'), demo.click()]);
+  expect(opened.url()).toBe(`${site}demo/`);
+  expect(page.url()).toBe(site);
 });
 
 test('on a phone the links are in a menu that closes after a choice', async ({ page, site }) => {
@@ -186,3 +207,19 @@ for (const colorScheme of ['light', 'dark']) {
     expect(violations.flatMap((v) => v.nodes.map((n) => `${v.id}: ${n.target.join(' ')}`))).toEqual([]);
   });
 }
+
+test('the menu closes when a phone is turned, and buttons that need JavaScript are not shown without it', async ({ page, site, browser }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(site);
+  await page.locator('.menu-button').click();
+  await expect(page.locator('#menu')).toBeVisible();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect.poll(() => page.evaluate(() => document.getElementById('menu').matches(':popover-open'))).toBe(false);
+
+  const plain = await browser.newPage({ javaScriptEnabled: false });
+  await plain.goto(site);
+  await expect(plain.locator('.copy')).toHaveCount(3);
+  for (const copy of await plain.locator('.copy').all()) await expect(copy).toBeHidden();
+  await expect(plain.locator('#install-command')).toBeVisible();
+  await plain.close();
+});

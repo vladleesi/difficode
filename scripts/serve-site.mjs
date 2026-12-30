@@ -10,6 +10,7 @@ const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.webp': 'image/webp',
   '.png': 'image/png',
@@ -20,15 +21,15 @@ const TYPES = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
-async function answer(req, res) {
+async function answer(root, req, res) {
   let name;
   try {
     name = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
   } catch {
     return res.writeHead(400).end();
   }
-  const file = path.join(ROOT, name.endsWith('/') ? `${name}index.html` : name);
-  const info = file.startsWith(ROOT) ? await stat(file).catch(() => null) : null;
+  const file = path.join(root, name.endsWith('/') ? `${name}index.html` : name);
+  const info = file.startsWith(root) ? await stat(file).catch(() => null) : null;
   if (!info?.isFile()) return res.writeHead(404).end('Not found');
   const headers = { 'Content-Type': TYPES[path.extname(file)] ?? 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' };
 
@@ -44,9 +45,9 @@ async function answer(req, res) {
 }
 
 /** @returns {Promise<http.Server>} listening on 127.0.0.1 */
-export function serveSite(port = 0) {
+export function serveSite(port = 0, root = ROOT) {
   return new Promise((resolve, reject) => {
-    const server = http.createServer(answer);
+    const server = http.createServer((req, res) => answer(root, req, res));
     server.once('error', reject).listen(port, '127.0.0.1', () => resolve(server));
   });
 }

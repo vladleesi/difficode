@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { access, readFile } from 'node:fs/promises';
 import http from 'node:http';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { serveSite } from '../scripts/serve-site.mjs';
 
 const at = (name) => new URL(`../${name}`, import.meta.url);
 
 test('every local file the landing page and the readme name is there', async () => {
   const html = await readFile(at('site/index.html'), 'utf8');
-  const used = [...html.matchAll(/(?:src|href|poster)="([^"#:]+)(?:#[^"]*)?"/g)].map((m) => m[1]).filter((name) => name !== './');
+  const used = [...html.matchAll(/(?:src|href|poster)="([^"#:]+)(?:#[^"]*)?"/g)].map((m) => m[1]).filter((name) => !['./', 'demo/'].includes(name)); // the demo is built for each deployment
   assert.ok(used.includes('review.webm') && used.includes('poster.webp'), used.join(' '));
   for (const name of used) await access(at(`site/${name}`));
 
@@ -48,6 +50,26 @@ test('the landing page and the readme give agents the same instructions', async 
   const readme = /```md\n([^]*?)```/.exec(await readFile(at('README.md'), 'utf8'))[1];
   const page = /id="agent-text">([^]*?)<\/p>/.exec(await readFile(at('site/index.html'), 'utf8'))[1];
   assert.equal(page, readme.trim().replace(/\s+/g, ' '));
+});
+
+test('the guides and the skill name only commands, options and exit codes that exist', async () => {
+  const help = execFileSync(process.execPath, [fileURLToPath(at('bin/difficode.mjs')), '--help'], { encoding: 'utf8' });
+  for (const name of ['README.md', 'CONTRIBUTING.md', 'docs/agents.md', 'docs/compare.md', 'skills/difficode-review/SKILL.md']) {
+    const text = await readFile(at(name), 'utf8');
+    const calls = [...text.matchAll(/^ *(?:npx )?(difficode .*)$|`(?:npx )?(difficode [^`]*)`/gm)].map((m) => (m[1] ?? m[2]).split('#')[0]);
+    for (const [option] of calls.join('\n').matchAll(/--[a-z]+/g)) assert.match(help, new RegExp(`[ ,]${option} `), `${name}: ${option}`);
+    for (const [, link] of text.matchAll(/\]\(((?:\.\.\/)*[\w./-]+)(?:#[\w-]+)?\)/g)) await access(new URL(link, at(name)));
+  }
+});
+
+test('the skill follows the format that skills.sh and the agents read', async () => {
+  const skill = await readFile(at('skills/difficode-review/SKILL.md'), 'utf8');
+  const [, head] = /^---\n([^]*?)\n---\n/.exec(skill);
+  const field = (name) => new RegExp(`^${name}: (.+)$`, 'm').exec(head)?.[1];
+  assert.equal(field('name'), 'difficode-review', 'the name is the one of its folder');
+  assert.ok(field('description').length <= 1024 && !field('description').includes(': '), 'longer or unquoted text with a colon is not read');
+  const { version } = JSON.parse(await readFile(at('package.json'), 'utf8'));
+  assert.ok(skill.includes(`npx -y difficode@${version.split('.')[0]}\``), 'npx takes the major version these steps are for');
 });
 
 test('the local site server sends pages and video ranges, and nothing outside the site', async () => {

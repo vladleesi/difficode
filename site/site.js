@@ -82,6 +82,10 @@
     menu.addEventListener('click', function (event) {
       if (event.target.closest('a') && menu.hidePopover && menu.matches(':popover-open')) menu.hidePopover();
     });
+    // On a wider page, as after turning a phone, the same links are in the header.
+    window.matchMedia('(min-width: 52rem)').addEventListener('change', function (event) {
+      if (event.matches && menu.hidePopover && menu.matches(':popover-open')) menu.hidePopover();
+    });
 
     // The recording loops while it is on screen. Pausing it by hand, or asking the system for less
     // motion, keeps it still until the button is pressed.

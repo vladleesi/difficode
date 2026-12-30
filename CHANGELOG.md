@@ -2,6 +2,20 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.0.1
+
+The review page is the same as in 1.0.0. This version makes it easier to start with.
+
+- [The review page can be tried](https://vladleesi.dev/difficode/demo/) on the website with a sample change, without an
+  install.
+- A skill teaches your agent to ask for a review: `npx skills add vladleesi/difficode`. There are
+  [guides](docs/agents.md) for Claude Code, Codex and OpenCode.
+- The README and the website start with `npx difficode`, which needs no install.
+- [How difficode compares](docs/compare.md) with similar tools.
+- On a Mac, `difficode wait` could end with an error and exit code 1 when the program that reads its output stopped early.
+  The review was not lost.
+- On the website, the menu closes when a phone is turned, and buttons that need JavaScript are not shown without it.
+
 ## 1.0.0
 
 From this version on, the options, the exit codes and the formats in [docs/format.md](docs/format.md) stay compatible
