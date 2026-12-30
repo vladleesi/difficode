@@ -59,6 +59,8 @@ test('the script publishes a new version once, with its package and notes', { sk
 
     assert.deepEqual(await release(`v${version}`), { code: 0, stdout: `v${version} is already released.\n`, stderr: '' });
     assert.equal((await release('v0.0.1', '--check')).stdout, `v${version} will be released.\n`);
+    const typo = await release('v0.0.1', '--help');
+    assert.deepEqual([typo.code, typo.stderr], [1, 'release: unknown option: --help. Only --check exists.\n']);
     const older = await release('v999.0.0');
     assert.equal(older.code, 1);
     assert.match(older.stderr, /^release: .* is lower than the released 999\.0\.0/);
