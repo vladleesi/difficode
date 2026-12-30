@@ -15,7 +15,8 @@ test('matches are found, counted and stepped through, in code and in comments', 
   await expect(field(page)).toBeFocused();
   await page.keyboard.type('TOTAL * 0.2');
   await expect(count(page)).toHaveText(/^1 of 1, app\.js line 31$/);
-  expect(await current(page)).toEqual(['total * 0.2']);
+  // Half of the text already finds the same line, so the count alone does not say that the search is done.
+  await expect.poll(() => current(page)).toEqual(['total * 0.2']);
   expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
 
   await field(page).fill('20%');
