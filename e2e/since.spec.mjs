@@ -37,7 +37,7 @@ test('only what changed since the last review can be shown, and commented on', a
   await expect(removed, 'the last try, not the commit').toHaveCount(1);
   await expect(removed.getByRole('button'), 'it was never in the old file').toHaveCount(0);
   await expect(file(page, 'app.js').locator('td.code.add')).toHaveText(['const tax = total * RATE;', 'const extra = 1;']);
-  expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
+  expect((await new AxeBuilder({ page }).setLegacyMode().analyze()).violations.map((v) => v.id)).toEqual([]);
 
   await file(page, 'app.js').getByRole('button', { name: 'Show 27 unchanged lines' }).press('Enter');
   await expect(file(page, 'app.js').getByRole('button', { name: 'Comment on line 1', exact: true })).toBeFocused();
@@ -78,7 +78,7 @@ test('code that changes during the review is announced and loaded with the comme
   await review.edit({ 29: 'const early = 1;\nconst n29 = 29;', ...FIRST });
   await expect(notice).toContainText('The code has changed: app.js.', { timeout: 10_000 });
   expect(await file(page, 'app.js').boundingBox(), 'nothing moves').toEqual(before);
-  expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
+  expect((await new AxeBuilder({ page }).setLegacyMode().analyze()).violations.map((v) => v.id)).toEqual([]);
 
   await page.locator('#finish').click();
   await expect(page.locator('#recap')).toContainText('The code has changed since you opened this page.');

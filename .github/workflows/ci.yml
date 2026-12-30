@@ -41,12 +41,12 @@ jobs:
 
   browsers:
     name: Chromium, Firefox, WebKit (${{ matrix.os }})
-    runs-on: ${{ matrix.os == 'macos' && 'macos-26-intel' || format('{0}-latest', matrix.os) }}
+    runs-on: ${{ matrix.os }}-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu, windows, macos]
+        os: [ubuntu, windows]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,8 +60,41 @@ jobs:
       - run: npx playwright install ${{ matrix.os != 'windows' && '--with-deps' || '' }}
       - run: npm run test:browser
 
+  # GitHub's Macs differ in speed by more than two times. So each browser gets its own, and one test runs at a time.
+  mac-browser:
+    name: ${{ matrix.browser }} (macos)
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - run: npm run test:browser -- --project=${{ matrix.browser }} --workers=1
+
+  # The check that `main` requires. It passes only when all three did.
+  mac-browsers:
+    name: Chromium, Firefox, WebKit (macos)
+    needs: mac-browser
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.mac-browser.result }}
+
   pages:
-    needs: [test, browsers]
+    needs: [test, browsers, mac-browsers]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -88,7 +121,7 @@ jobs:
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   release:
-    needs: [test, browsers]
+    needs: [test, browsers, mac-browsers]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 5
