@@ -15,7 +15,8 @@ concurrency:
 jobs:
   test:
     name: test (${{ matrix.os }}, Node ${{ matrix.node }})
-    runs-on: ${{ matrix.os }}-latest
+    # macos-latest is an arm64 machine, and GitHub often has none free: the job is then cancelled before it starts.
+    runs-on: ${{ matrix.os == 'macos' && 'macos-26-intel' || format('{0}-latest', matrix.os) }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -40,8 +41,8 @@ jobs:
 
   browsers:
     name: Chromium, Firefox, WebKit (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}-latest
-    timeout-minutes: 15
+    runs-on: ${{ matrix.os == 'macos' && 'macos-26-intel' || format('{0}-latest', matrix.os) }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
