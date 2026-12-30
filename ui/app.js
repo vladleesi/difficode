@@ -122,6 +122,14 @@
   };
 
   const mine = (t) => t.comments.some((c) => c.author === 'you');
+  /** Open since a review the agent already got. */
+  const carried = (t) => t.comments.some((c) => c.sent);
+  const isNew = (t, c) => c.author === 'agent' && !c.sent && carried(t);
+  /** The agent had the last word on what it got. A comment that is not sent yet does not count. */
+  const answered = (t) => {
+    const got = t.comments.filter((c) => c.sent || c.author === 'agent');
+    return got.length > 0 && got[got.length - 1].author === 'agent';
+  };
   const fileThreads = (f) => S.threads.filter((t) => t.path === f.path);
 
   function payload() {
@@ -239,7 +247,7 @@
   }
 
   function lineLabel(t, capital) {
-    if (!t.start) return capital ? 'Whole file' : 'whole file';
+    if (!t.start) return t.outdated ? 'changed code' : capital ? 'Whole file' : 'whole file';
     const same = t.start.line === t.end.line && t.start.side === t.end.side;
     const text = same ? `line ${t.end.line}` : `lines ${t.start.line}–${t.end.line}`;
     return capital ? text[0].toUpperCase() + text.slice(1) : text;
@@ -324,6 +332,7 @@
   }
   function textArea(attrs, onInput, onSubmit, onCancel) {
     const area = h('textarea', {
+      name: 'comment', // browsers warn about fields without one
       rows: 1,
       ...attrs,
       oninput: () => {
@@ -359,6 +368,7 @@
     const f = pathOrNull ? S.byPath.get(pathOrNull) : null;
     if (f) renderFile(f);
     else renderNotes();
+    renderRound();
     renderSide();
     updateTop();
     if (S.focus) {
@@ -377,7 +387,8 @@
     const editing = t._edit && t._edit.id === c.id;
     const el = h('li', { class: 'comment' });
     const tools = h('span', { class: 'tools' });
-    if (c.author === 'you' && !editing) {
+    // What the agent already got stays as it was sent.
+    if (c.author === 'you' && !c.sent && !editing) {
       tools.append(
         h('button', {
           class: 'btn quiet',
@@ -415,6 +426,7 @@
     el.append(
       h('header', {},
         h('span', { class: `who ${c.author}` }, c.author === 'agent' ? 'Agent' : 'You'),
+        isNew(t, c) ? h('span', { class: 'tag new' }, 'New') : null,
         c.at ? h('time', { datetime: new Date(c.at).toISOString() }, timeLabel(c.at)) : null,
         tools,
       ),
@@ -460,14 +472,19 @@
 
   const threadPlace = (t) => (t.path ? `${t.path.slice(t.path.lastIndexOf('/') + 1)}, ${lineLabel(t)}` : 'the whole change');
 
+  /** The code a thread was written on, shown when the diff no longer has it. */
+  function oldCode(rows) {
+    const sign = { add: '+', del: '−', ctx: ' ' };
+    return h('pre', { class: 'old-code', role: 'group', 'aria-label': 'The code when you commented' }, rows.map((r) => h('span', {}, `${sign[r.t]} ${r.s}\n`)));
+  }
+
   function threadEl(t) {
     const el = h('article', { class: `thread${t.resolved ? ' resolved' : ''}`, dataset: { thread: t.id }, tabindex: '-1', 'aria-label': `Thread on ${threadPlace(t)}` });
-    const note = t.outdated
-      ? `Was on ${t.outdated}`
-      : t.path && t.start && !t._loc
-        ? `On ${lineLabel(t)}, outside the lines shown`
-        : '';
-    if (note) el.append(h('p', { class: 'anchor-note' }, note));
+    const note = [
+      carried(t) && !t.resolved ? `From your last review${answered(t) ? '' : ', not answered by the agent'}` : '',
+      t.outdated ? `Was on ${t.outdated}` : t.path && t.start && !t._loc ? `On ${lineLabel(t)}, outside the lines shown` : '',
+    ].filter(Boolean);
+    if (note.length) el.append(h('p', { class: 'anchor-note' }, note.join(' · ')));
 
     const setResolved = (value) => {
       t.resolved = value;
@@ -497,6 +514,7 @@
       );
       if (!t._open) return el;
     }
+    if (t.outdated && t.quote && t.quote.length) el.append(oldCode(t.quote));
     el.append(h('ol', { class: 'comments' }, t.comments.map((c) => commentEl(t, c))));
     if (t.resolved) return el;
 
@@ -923,7 +941,28 @@
   // --- Main column ----------------------------------------------------------------------------
 
   let notesBox;
+  let roundBox;
   let observer;
+
+  /** What came back from the last review: how much is still open, and a way to go through it. */
+  function renderRound() {
+    const back = S.threads.filter(carried);
+    if (!back.length) return roundBox.replaceChildren();
+    const open = back.filter((t) => !t.resolved);
+    const replied = open.filter(answered).length;
+    const text = !open.length
+      ? 'Every thread is resolved.'
+      : `${plural(open.length, 'open thread')}, ${replied === open.length ? 'answered' : replied ? `${replied} answered` : 'not answered'} by the agent.`;
+    roundBox.replaceChildren(
+      h('section', { class: 'note-block round' },
+        h('h2', {}, 'From your last review'),
+        h('p', {}, text),
+        open.length
+          ? h('button', { class: 'btn', type: 'button', onclick: () => goThread(sortedThreads().find((t) => carried(t) && !t.resolved)) }, 'Go to the first open thread')
+          : null,
+      ),
+    );
+  }
 
   function renderNotes() {
     const general = S.threads.filter((t) => !t.path);
@@ -940,6 +979,7 @@
 
   function renderMain() {
     notesBox = h('div');
+    roundBox = h('div');
     const list = h('div');
     observer = new IntersectionObserver(
       (entries) => {
@@ -970,7 +1010,8 @@
       syncFile(f);
       observer.observe(f.el);
     }
-    main.replaceChildren(h('h1', { class: 'unseen' }, `Changes in ${S.model.repo}`), h('div', { id: 'banner' }), notesBox, list);
+    main.replaceChildren(h('h1', { class: 'unseen' }, `Changes in ${S.model.repo}`), h('div', { id: 'banner' }), roundBox, notesBox, list);
+    renderRound();
     renderNotes();
   }
 
@@ -1212,7 +1253,7 @@
             const first = t.comments[0];
             const where = t.path ? `${t.path.slice(t.path.lastIndexOf('/') + 1)}, ${lineLabel(t)}` : 'General';
             const replies = t.comments.length - 1;
-            const meta = [where, replies ? plural(replies, 'reply', 'replies') : '', t.resolved ? 'resolved' : ''];
+            const meta = [where, replies ? plural(replies, 'reply', 'replies') : '', t.resolved ? 'resolved' : carried(t) ? (answered(t) ? 'answered' : 'not answered') : ''];
             return h('li', { class: t.resolved ? 'resolved' : '' },
               h('button', { type: 'button', dataset: { key: t.id }, onclick: () => goThread(t) },
                 h('span', { class: 'at' }, meta.filter(Boolean).join(' · ')),
@@ -1304,23 +1345,27 @@
     return count;
   }
 
+  /** What is about to be sent, and what would get lost with it. */
+  function renderRecap() {
+    const total = S.files.length;
+    const viewed = S.files.filter((f) => S.viewed.has(f.path)).length;
+    const sent = S.threads.filter(mine);
+    const recap = $('recap');
+    const warn = (text) => recap.append(' ', h('span', { class: 'warn' }, text));
+    recap.replaceChildren(`${plural(sent.length, 'thread')} with your comments. ${viewed} of ${total} files viewed.`);
+    if (viewed < total) warn(`${plural(total - viewed, 'file is', 'files are')} not marked as viewed.`);
+    const unsaved = unfinishedCount();
+    if (unsaved) warn(`${plural(unsaved, 'comment box still has', 'comment boxes still have')} unsaved text, which will not be sent.`);
+    const open = sent.filter((t) => !t.resolved).length;
+    if (open && S.verdict === 'approve') recap.append(` ${plural(open, 'open thread does', 'open threads do')} not block the approval, and ${open === 1 ? 'comes' : 'come'} back in the next review.`);
+  }
+
   function openFinish() {
     if (S.phase !== 'review' || !S.model || finishDialog.open) return;
     if (!S.verdict) S.verdict = S.threads.some((t) => !t.resolved && mine(t)) ? 'changes' : 'approve';
     $('summary').value = S.summary;
     for (const radio of finishDialog.querySelectorAll('input[name="verdict"]')) radio.checked = radio.value === S.verdict;
-    const total = S.files.length;
-    const viewed = S.files.filter((f) => S.viewed.has(f.path)).length;
-    const threads = S.threads.filter(mine).length;
-    const recap = $('recap');
-    recap.replaceChildren(`${plural(threads, 'thread')} with your comments. ${viewed} of ${total} files viewed.`);
-    if (viewed < total) {
-      recap.append(' ', h('span', { class: 'warn' }, `${plural(total - viewed, 'file is', 'files are')} not marked as viewed.`));
-    }
-    const open = unfinishedCount();
-    if (open) {
-      recap.append(' ', h('span', { class: 'warn' }, `${plural(open, 'comment box still has', 'comment boxes still have')} unsaved text, which will not be sent.`));
-    }
+    renderRecap();
     $('finish-error').hidden = true;
     finishDialog.showModal();
     autosize($('summary'));
@@ -1536,6 +1581,7 @@
   finishDialog.addEventListener('change', (e) => {
     if (e.target.name !== 'verdict') return;
     S.verdict = e.target.value;
+    renderRecap();
     save();
   });
   finishDialog.addEventListener('keydown', (e) => {
@@ -1704,6 +1750,8 @@
       S.viewed.add(path);
       S.collapsed.add(path);
     }
+    // A thread the agent still owes something on must not hide in a closed file.
+    for (const t of S.threads) if (carried(t) && !t.resolved && t.path) S.collapsed.delete(t.path);
 
     const model = data.model;
     setTitle();

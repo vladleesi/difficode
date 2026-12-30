@@ -15,6 +15,17 @@
   }
   apply();
 
+  // The recording gets its own buttons below. Its built-in controls go before they are ever drawn,
+  // because the picture has another size with them.
+  if (window.IntersectionObserver) {
+    new MutationObserver(function (_, observer) {
+      var video = document.querySelector('.player video');
+      if (!video) return;
+      observer.disconnect();
+      video.controls = false;
+    }).observe(root, { childList: true, subtree: true });
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     var theme = document.getElementById('theme');
     function label() {
@@ -116,7 +127,6 @@
       if (!video.controls) wanted = !video.paused;
     });
 
-    video.controls = false;
     player.querySelector('.player-buttons').hidden = false;
     new IntersectionObserver(function (entries) {
       visible = entries[entries.length - 1].intersectionRatio >= 0.4;

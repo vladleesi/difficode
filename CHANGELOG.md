@@ -2,6 +2,18 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.3.0
+
+- Open threads come back in the next review. Each one follows its code when lines move. When that code is gone, the
+  thread shows what it looked like when you commented.
+- Agents can answer your threads: every open thread in the review has an id, and `--notes` takes
+  `{ "thread", "body" }`. New answers are marked, and difficode tells the agent which threads it has not answered.
+- The top of the page says how many threads are still open from your last review and takes you to the first one.
+- Approving with open threads keeps them open, without blocking the agent. Resolve a thread to close it.
+- Threads of another branch wait until you review that branch again.
+- Comments the agent already got can no longer be edited or deleted. Reply or resolve instead.
+- The recording on the landing page no longer jumps a little while the page opens.
+
 ## 0.2.1
 
 - The "Viewed" checkbox is larger and softer, turns yellow like the progress bar, and draws its tick.

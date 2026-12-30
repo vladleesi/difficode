@@ -48,19 +48,31 @@ export const test = base.extend({
     page.on('pageerror', (err) => errors.push(err.message));
     page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
 
-    const child = spawn(process.execPath, [BIN, '--port', '0', '--undo', undoSeconds, '--summary', 'Adds tax.', '--notes', notes], { cwd: repo });
-    const run = { stdout: '', stderr: '' };
-    child.stdout.setEncoding('utf8').on('data', (s) => (run.stdout += s));
-    child.stderr.setEncoding('utf8').on('data', (s) => (run.stderr += s));
-    const done = new Promise((resolve) => child.on('close', (code) => resolve({ code, ...run })));
-    await expect.poll(() => run.stderr, { timeout: 15_000 }).toContain('/open/');
-    await page.goto(/http:\S+/.exec(run.stderr)[0]);
-    await expect(page.locator('.file')).toHaveCount(everyKind ? 6 : 2);
-    // A tab with a history cannot close itself, so the tests can look at it after sending.
-    await page.evaluate(() => history.pushState(null, '', '/'));
+    let child;
+    let done;
+    const open = async () => {
+      child = spawn(process.execPath, [BIN, '--port', '0', '--undo', undoSeconds, '--summary', 'Adds tax.', '--notes', notes], { cwd: repo });
+      const run = { stdout: '', stderr: '' };
+      child.stdout.setEncoding('utf8').on('data', (s) => (run.stdout += s));
+      child.stderr.setEncoding('utf8').on('data', (s) => (run.stderr += s));
+      done = new Promise((resolve) => child.on('close', (code) => resolve({ code, ...run })));
+      await expect.poll(() => run.stderr, { timeout: 15_000 }).toContain('/open/');
+      await page.goto(/http:\S+/.exec(run.stderr)[0]);
+      await expect(page.locator('.file')).toHaveCount(everyKind ? 6 : 2);
+      // A tab with a history cannot close itself, so the tests can look at it after sending.
+      await page.evaluate(() => history.pushState(null, '', '/'));
+    };
+    await open();
+    /** What the agent does after a review: changes app.js, answers, and opens the next one. */
+    const nextRound = async (change, answers) => {
+      await done;
+      await writeFile(path.join(repo, 'app.js'), lines(change));
+      await writeFile(notes, JSON.stringify(answers));
+      await open();
+    };
 
     const expected = [];
-    await use({ done, expectError: (pattern) => expected.push(pattern) });
+    await use({ get done() { return done; }, nextRound, expectError: (pattern) => expected.push(pattern) });
 
     // Taken before the server stops: a draft save still on its way would fail after that.
     const logged = errors.filter((text) => !expected.some((pattern) => pattern.test(text)));

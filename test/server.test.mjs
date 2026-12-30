@@ -140,7 +140,8 @@ test('submit can be undone, and is sent once the undo window passes', async () =
   assert.equal(await store.readText('review.md'), sent.markdown);
   assert.deepEqual((await store.readJson('review.json')).files.notViewed, []);
   const kept = await store.readJson('draft.json');
-  assert.deepEqual([kept.viewed, kept.threads, kept.summary], [['a.kt'], [], ''], 'only "viewed" carries to the next round');
+  assert.deepEqual([kept.viewed, kept.verdict, kept.summary], [['a.kt'], null, ''], 'the next round starts without a verdict and a summary');
+  assert.deepEqual(kept.threads.map((t) => [t.id, t.comments[0].sent]), [['t1', true]], 'the open thread carries to the next round');
 
   assert.equal((await (await request('GET', '/api/state')).json()).phase, 'sent');
   assert.equal((await request('POST', '/api/undo', {})).status, 409, 'too late to undo');

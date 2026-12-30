@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildResult, formatMarkdown, normalizeReview, threadsFromNotes } from '../src/review.mjs';
-import { reconcileDraft } from '../src/server.mjs';
 
 const model = {
   repo: 'demo',
@@ -107,23 +106,19 @@ test('threadsFromNotes anchors notes and reports the ones it cannot place', () =
   assert.throws(() => threadsFromNotes({}, model), TypeError);
 });
 
-test('reconcileDraft keeps "viewed" and line anchors only for unchanged files', () => {
-  const draft = {
-    hashes: { 'a.kt': 'h-a', 'b.kt': 'stale' },
-    verdict: 'approve',
-    summary: 'wip',
-    viewed: ['a.kt', 'b.kt'],
-    threads: [thread('t1'), thread('t2', { path: 'b.kt' }), thread('t3', { path: 'removed.kt' })],
+test('threadsFromNotes separates answers to threads from new notes', () => {
+  const { threads, replies, skipped } = threadsFromNotes([{ thread: 't1', body: ' Fixed. ' }, { thread: 'bad id!', body: 'x' }, { path: 'a.kt', line: 1, body: 'New.' }], model);
+  assert.deepEqual(threads.map((t) => t.comments[0].body), ['New.']);
+  assert.deepEqual(replies.map((r) => [r.thread, r.number, r.comment.author, r.comment.body]), [['t1', 1, 'agent', 'Fixed.']]);
+  assert.deepEqual(skipped, ['#2: "thread" is not a thread id']);
+});
+
+test('the review tells the agent how to answer, and that an approval is not blocked', () => {
+  const markdown = (verdict, extra) => {
+    const review = normalizeReview({ verdict, threads: [thread('t1', extra)] }, model);
+    return formatMarkdown(buildResult(review, model));
   };
-  const agentThreads = [thread('agent-1', { comments: [comment('note', 'agent')] }), thread('t1')];
-  const review = reconcileDraft(draft, model, agentThreads);
-  assert.deepEqual(review.viewed, ['a.kt']);
-  assert.equal(review.verdict, 'approve');
-  const byId = Object.fromEntries(review.threads.map((t) => [t.id, t]));
-  assert.deepEqual(byId.t1.start, { side: 'new', line: 4 });
-  assert.deepEqual([byId.t2.path, byId.t2.start, byId.t2.outdated], ['b.kt', null, 'line 5, before the file changed']);
-  assert.deepEqual([byId.t3.path, byId.t3.outdated], [null, 'removed.kt']);
-  assert.ok(byId['agent-1'], 'agent notes are added');
-  assert.equal(review.threads.filter((t) => t.id === 't1').length, 1, 'a saved thread wins over the same agent note');
-  assert.equal(reconcileDraft(null, model, []).verdict, null, 'no draft means no verdict chosen yet');
+  assert.match(markdown('changes'), /Thread `t1`\n[^]*## Next round\n\nOpen threads come back/);
+  assert.match(markdown('approve'), /## Next round\n\nThe open threads do not block the approval\.\n\nOpen threads come back/);
+  assert.doesNotMatch(markdown('comment', { resolved: true }), /Next round|Thread `/);
 });
