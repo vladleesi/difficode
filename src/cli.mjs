@@ -49,6 +49,10 @@ Options
 Exit codes
   0 review printed    1 nothing to review    2 bad usage
   3 wait timed out, review still pending     4 no session, or it ended without a review
+  130 cancelled with Ctrl+C
+
+The formats of --notes and --format json, and what stays the same between versions:
+  https://github.com/vladleesi/difficode/blob/main/docs/format.md
 `;
 
 const OPTIONS = {

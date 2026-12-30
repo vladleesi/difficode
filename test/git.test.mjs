@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readlink, realpath, rename, rm, symlink, writeFile } fr
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { collect, GitError } from '../src/git.mjs';
+import { GitError, collect, treeOrder } from '../src/git.mjs';
 
 let repo;
 const git = (...args) =>
@@ -97,4 +97,11 @@ test('bad input is reported as a git error', async () => {
   await assert.rejects(collect(repo, { target: 'no-such-branch' }), GitError);
   await assert.rejects(collect(repo, { target: '--output=/tmp/x' }), GitError);
   await assert.rejects(collect(os.tmpdir()), /not inside a git repository/);
+});
+
+test('files come in the order of the file tree: folders first, then files', () => {
+  const tree = ['docs/format.md', 'src/lib/deep/x.js', 'src/lib/a.js', 'src/lib/b.js', 'src/a.js', 'src/z.js', 'src-old/a.js', 'CHANGELOG.md', 'README.md', 'package.json'];
+  assert.deepEqual([...tree].reverse().sort(treeOrder), tree);
+  assert.deepEqual([...tree].sort().sort(treeOrder), tree);
+  assert.equal(treeOrder('a/b', 'a/b'), 0);
 });

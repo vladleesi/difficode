@@ -128,7 +128,7 @@ export async function collect(cwd, spec = {}) {
       files.push(await untrackedFile(root, rel));
     }
   }
-  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  files.sort((a, b) => treeOrder(a.path, b.path));
 
   const all = createHash('sha1');
   for (const f of files) {
@@ -174,6 +174,16 @@ export async function collect(cwd, spec = {}) {
       files,
     },
   };
+}
+
+/** The order of the file tree on the page: in every folder first its folders, then its files. */
+export function treeOrder(a, b) {
+  const [left, right] = [a.split('/'), b.split('/')];
+  let i = 0;
+  while (i < left.length - 1 && i < right.length - 1 && left[i] === right[i]) i++;
+  const [leftIsFile, rightIsFile] = [i === left.length - 1, i === right.length - 1];
+  if (leftIsFile !== rightIsFile) return leftIsFile ? 1 : -1;
+  return left[i] < right[i] ? -1 : left[i] > right[i] ? 1 : 0;
 }
 
 async function untrackedFile(root, rel) {

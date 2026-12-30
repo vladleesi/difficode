@@ -141,10 +141,10 @@ function where(thread) {
   return `\`${thread.path}\` ${lines}${side}`;
 }
 
-const SIGN = { add: '+', del: '-', ctx: ' ' };
+const SIGN = { added: '+', removed: '-', context: ' ' };
 
 function fence(rows) {
-  const body = rows.map((r) => SIGN[r.t] + r.s).join('\n');
+  const body = rows.map((r) => SIGN[r.type] + r.text).join('\n');
   // A fence longer than any backtick run inside the quoted code cannot be closed early.
   const longest = Math.max(2, ...[...body.matchAll(/`+/g)].map((m) => m[0].length));
   const ticks = '`'.repeat(longest + 1);
@@ -153,35 +153,59 @@ function fence(rows) {
 
 function threadBlock(thread, number) {
   const out = [`### ${number}. ${where(thread)}`, ''];
-  const earlier = thread.comments.some((c) => c.sent);
+  const earlier = thread.comments.some((c) => c.sentBefore);
   if (!thread.resolved) out.push(`Thread \`${thread.id}\`${earlier ? ', still open from an earlier review' : ''}`, '');
   if (thread.quote.length) out.push(fence(thread.quote), '');
   for (const c of thread.comments) {
     const who = c.author === 'agent' ? 'Agent' : 'Reviewer';
-    out.push(`- **${who}${earlier && !c.sent ? ' (new)' : ''}:** ${c.body.replace(/\n/g, '\n  ')}`);
+    out.push(`- **${who}${earlier && !c.sentBefore ? ' (new)' : ''}:** ${c.body.replace(/\n/g, '\n  ')}`);
   }
   out.push('');
   return out;
 }
 
-/** The structured result: what `--format json` prints and what is saved as review.json. */
+/** Raised only when a field is removed or changes its meaning. New fields may come at any time. */
+export const FORMAT_VERSION = 1;
+const ROW = { add: 'added', del: 'removed', ctx: 'context' };
+
+/** A thread as `docs/format.md` describes it. The names inside difficode can change, these cannot. */
+function publicThread(t) {
+  return {
+    id: t.id,
+    path: t.path,
+    start: t.start,
+    end: t.end,
+    outdated: t.outdated ?? null,
+    resolved: t.resolved,
+    quote: t.quote.map((row) => ({ type: ROW[row.t], text: row.s })),
+    comments: t.comments.map((c) => ({
+      id: c.id,
+      author: c.author === 'agent' ? 'agent' : 'reviewer',
+      body: c.body,
+      at: c.at > 0 && c.at <= 8.64e15 ? new Date(c.at).toISOString() : null,
+      sentBefore: c.sent === true,
+    })),
+  };
+}
+
+/** The structured result: what `--format json` prints and what is saved as review.json. See docs/format.md. */
 export function buildResult(review, model) {
   const viewed = new Set(review.viewed);
   const answered = review.threads.filter((t) => t.comments.some((c) => c.author === 'you'));
   return {
+    formatVersion: FORMAT_VERSION,
     verdict: review.verdict,
-    verdictLabel: VERDICTS[review.verdict],
     summary: review.summary.trim(),
     repo: model.repo,
     branch: model.branch,
-    compare: model.compare,
+    compare: { from: model.compare.from, to: model.compare.to },
     files: {
       total: model.files.length,
       additions: model.additions,
       deletions: model.deletions,
       notViewed: model.files.filter((f) => !viewed.has(f.path)).map((f) => f.path),
     },
-    threads: answered,
+    threads: answered.map(publicThread),
     unansweredAgentNotes: review.threads.length - answered.length,
   };
 }
@@ -189,7 +213,7 @@ export function buildResult(review, model) {
 /** The review as Markdown, written for the agent that will act on it. */
 export function formatMarkdown(result) {
   const { files } = result;
-  const out = [`# Code review: ${result.verdictLabel}`, ''];
+  const out = [`# Code review: ${VERDICTS[result.verdict]}`, ''];
   out.push(
     `${result.repo} · ${result.branch} · ${result.compare.from} → ${result.compare.to} · ` +
       `${files.total} ${files.total === 1 ? 'file' : 'files'} (+${files.additions} −${files.deletions})`,

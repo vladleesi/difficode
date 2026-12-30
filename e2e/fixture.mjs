@@ -14,8 +14,10 @@ export const test = base.extend({
   undoSeconds: ['10', { option: true }],
   /** Adds a folder and a file of every other kind: renamed, deleted, binary, long. */
   everyKind: [false, { option: true }],
+  /** Adds 60 new files, more than the page draws at once. */
+  manyFiles: [false, { option: true }],
   /** A repository with two changed files, reviewed by a running `difficode`. */
-  review: async ({ page, undoSeconds, everyKind }, use) => {
+  review: async ({ page, undoSeconds, everyKind, manyFiles }, use) => {
     const tmp = await mkdtemp(path.join(os.tmpdir(), 'difficode-e2e-'));
     const repo = path.join(tmp, 'shop');
     const git = (...args) =>
@@ -41,6 +43,9 @@ export const test = base.extend({
       await writeFile(path.join(repo, 'logo.bin'), Buffer.from([0, 1, 2, 4]));
       git('add', '-A');
     }
+    if (manyFiles) {
+      for (let i = 0; i < 60; i++) await writeFile(path.join(repo, `part-${i}.js`), lines(i === 40 ? { 40: 'const needle = 40;' } : {}));
+    }
     const notes = path.join(tmp, 'notes.json');
     await writeFile(notes, JSON.stringify([{ path: 'app.js', line: 31, body: 'Is 20% right?' }]));
 
@@ -58,7 +63,7 @@ export const test = base.extend({
       done = new Promise((resolve) => child.on('close', (code) => resolve({ code, ...run })));
       await expect.poll(() => run.stderr, { timeout: 15_000 }).toContain('/open/');
       await page.goto(/http:\S+/.exec(run.stderr)[0]);
-      await expect(page.locator('.file')).toHaveCount(everyKind ? 6 : 2);
+      await expect(page.locator('.file')).toHaveCount(everyKind ? 6 : manyFiles ? 62 : 2);
       // A tab with a history cannot close itself, so the tests can look at it after sending.
       await page.evaluate(() => history.pushState(null, '', '/'));
     };
