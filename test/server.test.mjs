@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
@@ -32,8 +32,14 @@ before(async () => {
 });
 after(() => rm(dir, { recursive: true, force: true, maxRetries: 10 }));
 
+/** The store in a git directory of that name. A second session finds what the first one left. */
+async function storeIn(name) {
+  await mkdir(path.join(dir, name), { recursive: true });
+  return openStore(path.join(dir, name));
+}
+
 async function start(name, undoSeconds, wrapStore = (store) => store) {
-  const store = wrapStore(openStore(path.join(dir, name)));
+  const store = wrapStore(await storeIn(name));
   const server = await startServer({
     model,
     readNewSide: async (p) => (p === 'a.kt' ? ['one', 'two'] : null),
@@ -96,6 +102,25 @@ test('only the printed link opens the session', async () => {
     server.close();
     await server.closed;
   }
+});
+
+test('only the secret of the link can end the session, and a review on its way still gets stored', async (t) => {
+  let go;
+  const held = new Promise((resolve) => (go = resolve));
+  const slow = (store) => ({ ...store, write: async (name, content) => (name === 'review.json' && (await held), store.write(name, content)) });
+  const { server, store, origin, request } = await start('stop', 60, slow);
+  t.after(() => server.close());
+  const stop = (headers) => fetch(`${origin}/api/stop`, { method: 'POST', headers });
+  assert.equal((await stop({})).status, 403);
+  assert.equal((await stop({ 'X-Difficode-Token': '0'.repeat(32) })).status, 403);
+  assert.equal((await request('POST', '/api/stop', {})).status, 403, 'the cookie of the page is not enough');
+  await request('POST', '/api/submit', review);
+  const sending = request('POST', '/api/send', {}).catch(() => {});
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal((await stop({ 'X-Difficode-Token': server.url.split('/').at(-1) })).status, 200);
+  go();
+  await Promise.all([server.closed, sending]);
+  assert.match(await store.readText('review.md'), /Rename this\./);
 });
 
 test('a draft is saved and comes back in the next session', async () => {
@@ -267,7 +292,7 @@ test('a port that is taken is replaced by a free one', async () => {
   const other = http.createServer();
   await new Promise((resolve) => other.listen(0, '127.0.0.1', resolve));
   const { port } = other.address();
-  const server = await startServer({ model, readNewSide: async () => null, agent: { summary: '', threads: [] }, store: openStore(path.join(dir, 'port')), uiDir: UI_DIR, port, undoSeconds: 60 });
+  const server = await startServer({ model, readNewSide: async () => null, agent: { summary: '', threads: [] }, store: await storeIn('port'), uiDir: UI_DIR, port, undoSeconds: 60 });
   try {
     assert.notEqual(server.port, port);
     assert.equal((await fetch(`http://127.0.0.1:${server.port}/api/ping`)).status, 200);
@@ -286,7 +311,7 @@ test('a port the system refuses is replaced too, and another error is reported',
       process.nextTick(() => this.emit('error', Object.assign(new Error(code), { code })));
       return this;
     });
-  const options = { model, readNewSide: async () => null, agent: { summary: '', threads: [] }, store: openStore(path.join(dir, 'refused')), uiDir: UI_DIR, port: 7433, undoSeconds: 0 };
+  const options = { model, readNewSide: async () => null, agent: { summary: '', threads: [] }, store: await storeIn('refused'), uiDir: UI_DIR, port: 7433, undoSeconds: 0 };
   refuse('EACCES');
   const server = await startServer(options);
   assert.ok(server.port > 0 && server.port !== 7433);
@@ -302,7 +327,7 @@ test('a page that is opened gets the code as it is now, and an older tab cannot 
     readNewSide: async () => lines,
   });
   let now = state('h1', ['one', 'two']);
-  const store = openStore(path.join(dir, 'fresh'));
+  const store = await storeIn('fresh');
   const server = await startServer({ ...now, recollect: async () => now ?? Promise.reject(new Error('busy')), agent: { summary: '', threads: [] }, store, uiDir: UI_DIR, port: 0, undoSeconds: 60 });
   const request = (method, url, body) =>
     fetch(`http://127.0.0.1:${server.port}${url}`, { method, headers: { Cookie: server.cookie, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
@@ -342,7 +367,7 @@ test('the page can ask what changed meanwhile, and load it with its comments in 
   const file = (path, hash, lines) => ({ path, hash, status: 'added', hunks: [{ oldStart: 1, oldLines: 0, newStart: 1, newLines: lines.length, rows: lines.map((s, i) => ({ t: 'add', n: i + 1, s })) }] });
   const state = (hash, lines) => ({ model: { ...model, hash, files: lines ? [file('a.kt', hash, lines)] : [] }, readNewSide: async () => lines });
   let now = state('h1', ['one', 'two']);
-  const store = openStore(path.join(dir, 'refresh'));
+  const store = await storeIn('refresh');
   const server = await startServer({ ...now, recollect: async () => now ?? Promise.reject(new Error('rebase')), agent: { summary: '', threads: [] }, store, uiDir: UI_DIR, port: 0, undoSeconds: 60 });
   const request = (method, url, body) =>
     fetch(`http://127.0.0.1:${server.port}${url}`, { method, headers: { Cookie: server.cookie, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });

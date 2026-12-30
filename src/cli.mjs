@@ -13,7 +13,7 @@ import { collect, findGitDir, GitError, hasParent } from './git.mjs';
 import { threadsFromNotes } from './review.mjs';
 import { hasOpenWork, isAnswered, isCarried, reconcileDraft } from './rounds.mjs';
 import { startServer } from './server.mjs';
-import { alive, openStore, SET_ASIDE } from './store.mjs';
+import { alive, openStore, RemovedError, SET_ASIDE } from './store.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ENTRY = path.join(HERE, '..', 'bin', 'difficode.mjs');
@@ -135,18 +135,19 @@ const log = (line) => process.stderr.write(`difficode: ${line}\n`);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** What answers on this port. Not with `fetch`, which can be told to use a proxy and refuses some ports. */
-function ping(port) {
+function ask(port, method, route, headers = {}) {
   return new Promise((resolve, reject) => {
-    const req = http.get({ host: '127.0.0.1', port, path: '/api/ping', agent: new http.Agent() }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path: route, headers, agent: new http.Agent() }, (res) => {
       let body = '';
       res.setEncoding('utf8');
       res.on('data', (chunk) => (body += chunk));
       res.on('error', reject);
-      res.on('end', () => resolve(body));
+      res.on('end', () => resolve({ status: res.statusCode, body }));
     });
     const timer = setTimeout(() => req.destroy(Object.assign(new Error('no answer in time'), { code: 'ETIMEDOUT' })), 1000);
     req.on('error', reject);
     req.on('close', () => clearTimeout(timer));
+    req.end();
   });
 }
 
@@ -157,10 +158,23 @@ function ping(port) {
 async function probe(session) {
   if (session?.state !== 'open' || !alive(session.pid)) return 'gone';
   try {
-    const answer = JSON.parse(await ping(session.port));
+    const answer = JSON.parse((await ask(session.port, 'GET', '/api/ping')).body);
     return answer.app === 'difficode' && answer.id === session.id ? 'open' : 'gone';
   } catch (err) {
     return err.code === 'ETIMEDOUT' || DENIED.has(err.code) ? 'unknown' : 'gone';
+  }
+}
+
+/** On Windows a signal ends a process at once, also while it stores a review, so the session is asked first. */
+async function end(session) {
+  const token = String(session.url).split('/').at(-1);
+  const answer = await ask(session.port, 'POST', '/api/stop', { 'X-Difficode-Token': token }).catch(() => null);
+  if (answer?.status === 200) return;
+  // A session of difficode 1.0.1 or older does not know the question.
+  try {
+    process.kill(session.pid, 'SIGTERM');
+  } catch (err) {
+    if (err.code !== 'ESRCH') throw err; // it just ended by itself
   }
 }
 
@@ -176,11 +190,7 @@ async function stopSession(store) {
     there = await probe(session);
   }
   if (there !== 'open') return there === 'unknown' ? there : null;
-  try {
-    process.kill(session.pid, 'SIGTERM');
-  } catch (err) {
-    if (err.code !== 'ESRCH') throw err; // it just ended by itself
-  }
+  await end(session);
   // A large review takes a moment to be stored. The process can stay listed after its end, as in some containers.
   let now = session;
   for (let i = 0; i < 160 && alive(session.pid) && !(now?.id === session.id && now.state !== 'open'); i++) {
@@ -334,7 +344,8 @@ async function review(argv, values, positionals) {
   const agent = (values.child && (await store.readJson(handed(values.child)))) || (await readAgentInput(values, model, readNewSide));
   await prepare(store);
   if (values.child) await store.remove(handed(values.child));
-  const replaces = (await probe(await store.readJson('session.json'))) === 'open';
+  const earlier = await store.readJson('session.json');
+  const replaces = (await probe(earlier)) === 'open';
   const sayReplaced = (session) => {
     if (session.sentBefore) log(`the review that was open was sent at the last moment. Read it in ${store.path('review.md')} before you go on.`);
     else if (replaces) log('this replaces the review that was open. Its link no longer works.');
@@ -366,6 +377,7 @@ async function review(argv, values, positionals) {
     const reason = (await readFile(store.path('server.log'))).subarray(logged).toString().trim();
     if (reason) process.stderr.write(`${reason}\n`);
     await store.remove(handed(nonce));
+    await markFailed(store, earlier);
     const other = await store.readJson('session.json');
     if (other?.state === 'open' && other.startedAt > startedAt) {
       log(`another review was started here at the same time and replaced this one: ${other.url}`);
@@ -379,7 +391,7 @@ async function review(argv, values, positionals) {
   const options = { model, readNewSide, base, continues, rebasing, recollect, context, agent, store, uiDir: UI_DIR, port, undoSeconds, command: COMMAND };
   let interrupted = false;
   // Two starts at the same time would each leave a server, and only one of them could be found again.
-  const { server, session } = await store.alone(async () => {
+  const starting = store.alone(async () => {
     const before = await stopSession(store);
     if (before === 'unknown') log('an earlier review does not answer and could not be ended. Its link may still work, but only the new one counts.');
     const started = await allowed(startServer(options), 'open a port on 127.0.0.1');
@@ -402,6 +414,9 @@ async function review(argv, values, positionals) {
     await store.write('session.json', entry).catch((err) => started.close().then(() => Promise.reject(err)));
     return { server: started, session: entry };
   });
+  const { server, session } = await starting.catch((err) => markFailed(store, earlier).then(() => Promise.reject(err)));
+  const note = (change) =>
+    store.write('session.json', { ...session, ...change }).catch((err) => (err instanceof RemovedError ? null : Promise.reject(err)));
 
   if (!values.child) {
     log(describe(model));
@@ -414,7 +429,7 @@ async function review(argv, values, positionals) {
 
   const outcome = await Promise.race([server.sent, server.closed.then(() => null)]);
   if (!outcome) {
-    await store.write('session.json', { ...session, state: 'stopped' });
+    await note({ state: 'stopped' });
     if (!values.child) log(interrupted ? 'cancelled, no review was sent.' : 'session ended without a review.');
     return interrupted ? EXIT.interrupted : EXIT.noSession;
   }
@@ -422,9 +437,22 @@ async function review(argv, values, positionals) {
   if (!values.child) {
     process.stdout.write(values.format === 'json' ? `${JSON.stringify(outcome.result, null, 2)}\n` : outcome.markdown);
   }
-  await store.write('session.json', { ...session, state: 'sent', sentAt: new Date().toISOString() });
+  await note({ state: 'sent', sentAt: new Date().toISOString() });
   await server.closed;
   return EXIT.ok;
+}
+
+/** Without this, `difficode wait` would take the review before a failed start for the new one. */
+async function markFailed(store, earlier) {
+  const session = await store.readJson('session.json');
+  if (session?.state === 'sent' && session.id === earlier?.id) await store.write('session.json', { ...session, state: 'failed' }).catch(() => {});
+}
+
+function ago(time) {
+  const minutes = Math.floor((Date.now() - Date.parse(time)) / 60_000);
+  if (minutes < 1) return 'less than a minute ago';
+  const [count, unit] = minutes < 60 ? [minutes, 'minute'] : minutes < 1440 ? [Math.floor(minutes / 60), 'hour'] : [Math.floor(minutes / 1440), 'day'];
+  return `${count} ${unit}${count === 1 ? '' : 's'} ago`;
 }
 
 async function printStored(store, format) {
@@ -453,7 +481,15 @@ async function wait(values) {
       return EXIT.noSession;
     }
     url = session.url;
-    if (session.state === 'sent') return printStored(store, values.format);
+    if (session.state === 'sent') {
+      // Where a sandbox forbids to write, a failed start leaves no mark, so the age has to tell.
+      if (first?.state === 'sent' && Date.parse(session.sentAt)) log(`this review was sent ${ago(session.sentAt)}.`);
+      return printStored(store, values.format);
+    }
+    if (session.state === 'failed') {
+      log(`the last start failed, so there is no new review. The one before it is in ${store.path('review.md')}.`);
+      return EXIT.noSession;
+    }
     if (session.state === 'stopped' || !alive(session.pid) || (lost && session.id === first?.id)) {
       // Another start ends this session before it is there itself. The second look is for one that got done in between.
       const starting = await store.starting();

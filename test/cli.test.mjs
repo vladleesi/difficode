@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { access, chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -319,7 +320,7 @@ async function fakeSession(t, name, onPing) {
   const repo = await makeRepo(name);
   const dir = path.join(repo, '.git', 'difficode');
   await mkdir(path.join(dir, 'seen'), { recursive: true });
-  const server = http.createServer((req, res) => onPing(res, dir, session));
+  const server = http.createServer((req, res) => onPing(res, dir, session, req));
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => {
     server.closeAllConnections();
@@ -393,6 +394,69 @@ test('--detach passes on why its background session did not start', async () => 
   const failed = await sandboxed(repo, NO_PORT, '--detach');
   assert.equal(failed.code, 4);
   assert.match(failed.stderr, /not allowed to open a port[^]*did not start/);
+});
+
+test('after a failed start, wait does not take the review before it for a new one', async () => {
+  for (const args of [['--detach'], []]) {
+    const repo = await makeRepo(`old-review-${args.length}`);
+    await reviewAt((await cli(repo, '--detach', '--port', '0')).stdout.trim());
+    const read = await cli(repo, 'wait');
+    assert.equal(read.code, 0);
+    assert.match(read.stderr, /this review was sent (less than a minute|1 minute) ago/);
+    assert.equal((await sandboxed(repo, NO_PORT, ...args)).code, args.length ? 4 : 70);
+    const waited = await cli(repo, 'wait');
+    assert.deepEqual([waited.code, waited.stdout], [4, '']);
+    assert.match(waited.stderr, /last start failed, so there is no new review/);
+    assert.ok(waited.stderr.includes(stored(repo, 'review.md')), 'the review before it can still be found');
+    const again = await cli(repo, '--detach', '--port', '0');
+    assert.equal((await cli(repo, 'wait', '--timeout', '0')).code, 3, again.stderr);
+    await cli(repo, 'stop');
+  }
+});
+
+test('a removed worktree does not come back because its review was still open', async (t) => {
+  const repo = await makeRepo('has-worktree');
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  const tree = path.join(tmp, 'worktree');
+  git('worktree', 'add', '-q', tree);
+  await writeFile(path.join(tree, 'a.txt'), 'one\nTWO\nthree\n');
+  const run = start(tree, '--port', '0');
+  t.after(() => run.child.kill());
+  const link = await linkFrom(run);
+  const opened = await fetch(link, { redirect: 'manual' });
+  const headers = { Cookie: opened.headers.get('set-cookie').split(';')[0], 'Content-Type': 'application/json' };
+  const { origin } = new URL(link);
+  await (await fetch(`${origin}/api/review`, { headers })).text();
+  const kept = path.join(repo, '.git', 'worktrees');
+  await rm(kept, { recursive: true, force: true, maxRetries: 10 }); // what `git worktree remove` does to it
+  const saved = await fetch(`${origin}/api/draft`, { method: 'PUT', headers, body: JSON.stringify({ verdict: null, summary: 'Late.', viewed: [], threads: [] }) });
+  assert.equal(saved.status, 410);
+  assert.match((await saved.json()).error, /was removed/);
+  const { port } = new URL(link);
+  const ended = await fetch(`http://127.0.0.1:${port}/api/stop`, { method: 'POST', headers: { 'X-Difficode-Token': link.split('/').at(-1) } });
+  assert.equal(ended.status, 200);
+  assert.equal((await run.done).code, 4);
+  assert.doesNotMatch(run.stderr, /unexpected/);
+  await assert.rejects(access(kept), 'nothing of it is there again');
+});
+
+test('stop asks the session to end, and does not end its process from outside', async (t) => {
+  const asked = [];
+  const { repo, dir } = await fakeSession(t, 'asks', (res, store, session, req) => {
+    asked.push(`${req.method} ${req.url} ${req.headers['x-difficode-token'] ?? ''}`.trim());
+    if (req.url === '/api/stop') writeFileSync(path.join(store, 'session.json'), JSON.stringify({ ...session, state: 'sent' }));
+    res.end(JSON.stringify({ app: 'difficode', id: 'x' }));
+  });
+  const signals = [];
+  const onSignal = (signal) => signals.push(signal);
+  process.on('SIGTERM', onSignal);
+  t.after(() => process.off('SIGTERM', onSignal));
+  const run = await cli(repo, 'stop');
+  assert.equal(run.code, 0);
+  assert.match(run.stderr, /already on its way and has been sent/);
+  assert.deepEqual(asked, ['GET /api/ping', 'POST /api/stop x']);
+  assert.deepEqual(signals, []);
+  assert.equal(JSON.parse(await readFile(path.join(dir, 'session.json'), 'utf8')).state, 'sent');
 });
 
 test('without uncommitted changes, the last commit is offered when there is one before it', async () => {
@@ -635,12 +699,18 @@ test('text from a pipe reaches the background session', async () => {
   }
 });
 
-test('stop ends a review in the foreground as one without a review, and Ctrl+C as cancelled', { skip: process.platform === 'win32' }, async () => {
+test('stop lets a review in the foreground end by itself, as one without a review', async () => {
   const repo = await makeRepo('ended');
   const run = start(repo, '--port', '0');
   await linkFrom(run);
   assert.equal((await cli(repo, 'stop')).code, 0);
-  assert.equal((await run.done).code, 4);
+  const { code, stderr } = await run.done;
+  assert.equal(code, 4);
+  assert.match(stderr, /session ended without a review/);
+});
+
+test('Ctrl+C ends a review as cancelled', { skip: process.platform === 'win32' }, async () => {
+  const repo = await makeRepo('cancelled');
   const cancelled = start(repo, '--port', '0');
   await linkFrom(cancelled);
   cancelled.child.kill('SIGINT');
@@ -659,7 +729,7 @@ test('a reader that stops early, an option after --, and an empty value', { skip
     let stderr = '';
     child.stderr.on('data', (s) => (stderr += s));
     child.stdout.once('data', () => child.stdout.destroy());
-    assert.deepEqual([await new Promise((resolve) => child.on('close', resolve)), stderr], [0, '']);
+    assert.deepEqual([await new Promise((resolve) => child.on('close', resolve)), stderr], [0, 'difficode: this review was sent less than a minute ago.\n']);
   } finally {
     await cli(repo, 'stop');
   }

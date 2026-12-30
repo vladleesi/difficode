@@ -6,6 +6,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fitsDiff, parseDiff } from './diff.mjs';
 import { git } from './git.mjs';
+import { makeFolder } from './store.mjs';
 
 const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 const sha1 = (text) => createHash('sha1').update(text).digest('hex');
@@ -14,7 +15,8 @@ const sha1 = (text) => createHash('sha1').update(text).digest('hex');
 export async function takeSnapshot(dir, model, readNewSide) {
   const now = path.join(dir, 'now');
   await rm(now, { recursive: true, force: true });
-  await mkdir(now, { recursive: true });
+  await makeFolder(dir);
+  await mkdir(now);
   const files = {};
   let total = 0;
   const queue = [...model.files];

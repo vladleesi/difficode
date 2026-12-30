@@ -1,6 +1,6 @@
 {
   "name": "difficode",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Local code review in the browser for changes made by an AI coding agent such as Claude Code, Codex or OpenCode.",
   "license": "MIT",
   "author": "Vladislav Kochetov",
