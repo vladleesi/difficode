@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, readlink, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readlink, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -152,4 +152,128 @@ test('a repository without commits is compared with an empty tree, also with SHA
       assert.deepEqual([model.compare.from, model.files.map((f) => f.path)], ['empty tree', ['a.txt']], format);
     }
   }
+});
+
+/** A repository of its own, with one commit of `files`. */
+async function makeRepo(t, name, files) {
+  const dir = path.join(repo, name);
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10 }));
+  git('init', '-q', '-b', 'main', dir);
+  const put = (file, content) => writeFile(path.join(dir, file), content);
+  for (const [file, content] of Object.entries(files)) await put(file, content);
+  const run = (...args) => git('-C', dir, ...args);
+  run('add', '-A');
+  run('commit', '-q', '-m', 'base');
+  return { dir, put, run };
+}
+const only = ({ model }) => {
+  assert.equal(model.files.length, 1, model.files.map((f) => f.path).join());
+  return model.files[0];
+};
+
+test('a file that becomes a symlink, or is no longer tracked, is one changed file', async (t) => {
+  const { dir, put, run } = await makeRepo(t, 'twice', { 'note.md': 'one\ntwo\n' });
+  run('rm', '-q', '--cached', 'note.md');
+  const kept = only(await collect(dir));
+  assert.deepEqual([kept.status, kept.additions, kept.deletions], ['deleted', 0, 2], 'the same text: a commit deletes it');
+  await put('note.md', 'one\n2\n');
+  const untracked = only(await collect(dir));
+  assert.deepEqual([untracked.status, untracked.additions, untracked.deletions, untracked.mode], ['modified', 2, 2, undefined]);
+  assert.deepEqual(untracked.hunks[0].rows.map((r) => [r.t, r.o ?? r.n, r.s]), [['del', 1, 'one'], ['del', 2, 'two'], ['add', 1, 'one'], ['add', 2, '2']]);
+
+  await rm(path.join(dir, 'note.md'));
+  await symlink('other.md', path.join(dir, 'note.md'));
+  run('add', '-A');
+  const linked = only(await collect(dir));
+  assert.deepEqual([linked.status, linked.mode, linked.additions, linked.deletions], ['modified', 'file → symlink', 1, 2]);
+});
+
+test('git add changes neither a file nor its hash, also with CRLF that git converts', async (t) => {
+  const { dir, put, run } = await makeRepo(t, 'added', { 'base.txt': 'x\n', '.gitattributes': 'raw.txt -text\n' });
+  run('config', 'core.autocrlf', 'true');
+  await put('plain.txt', 'a\nb\n');
+  await put('windows.txt', 'a\r\nb\r\n');
+  await put('raw.txt', 'a\r\nb\r\n');
+  await put('odd.txt', 'a\rb\r\n');
+  await put('data.bin', Buffer.from([0, 13, 10]));
+  await symlink('plain.txt', path.join(dir, 'link'));
+  const before = await collect(dir);
+  run('add', '-A');
+  const after = await collect(dir);
+  const hashes = ({ model }) => model.files.map((f) => [f.path, f.hash, f.mode]);
+  assert.equal(before.model.files.length, 6);
+  assert.deepEqual(hashes(after), hashes(before));
+  assert.deepEqual(await after.readNewSide('windows.txt'), ['a', 'b'], 'the lines of the diff');
+  const raw = after.model.files.find((f) => f.path === 'raw.txt');
+  assert.deepEqual(raw.hunks[0].rows.map((r) => r.s), ['a\r', 'b\r'], 'git leaves this one alone');
+});
+
+test('a new executable is named, and bytes that are no text tell versions apart', { skip: process.platform === 'win32' }, async (t) => {
+  const { dir, put, run } = await makeRepo(t, 'bytes', { 'latin.txt': 'x\n' });
+  await put('latin.txt', Buffer.from([0xa3, 10]));
+  const pound = only(await collect(dir)).hash;
+  await put('latin.txt', Buffer.from([0xa5, 10]));
+  assert.notEqual(only(await collect(dir)).hash, pound);
+  run('commit', '-qam', 'latin');
+  await put('run.sh', 'exit\n');
+  const plain = only(await collect(dir));
+  await chmod(path.join(dir, 'run.sh'), 0o755);
+  const executable = only(await collect(dir));
+  assert.deepEqual([plain.mode, executable.mode], [undefined, 'executable']);
+  assert.notEqual(plain.hash, executable.hash);
+  run('add', '-A');
+  assert.equal(only(await collect(dir)).hash, executable.hash);
+  run('config', 'core.fileMode', 'false');
+  run('rm', '-q', '--cached', 'run.sh');
+  assert.equal(only(await collect(dir)).mode, undefined, 'git was told not to look at it');
+});
+
+test('many files of a commit are read together, each with its own text', async (t) => {
+  const files = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`f${i}.txt`, `text ${i}\n`]));
+  const { dir, put, run } = await makeRepo(t, 'many', files);
+  for (let i = 0; i < 150; i++) await put(`f${i}.txt`, `text ${i}\nmore ${i} é\n`);
+  await put('0:f1.txt', 'an odd name\n').catch(() => {}); // Windows has no such names
+  run('add', '-A');
+  for (const spec of [{ staged: true }, { target: 'HEAD~1..HEAD' }]) {
+    if (spec.target) run('commit', '-q', '-m', 'more');
+    const { model, readNewSide } = await collect(dir, spec);
+    const texts = await Promise.all(model.files.map((f) => readNewSide(f.path)));
+    model.files.forEach((f, i) => assert.deepEqual(texts[i], f.hunks.flatMap((h) => h.rows.filter((r) => r.t !== 'del').map((r) => r.s)), f.path));
+  }
+});
+
+test('conflicts that --staged leaves out are named', async (t) => {
+  const { dir, put, run } = await makeRepo(t, 'conflict', { 'a file.txt': 'base\n' });
+  run('switch', '-qc', 'other');
+  await put('a file.txt', 'theirs\n');
+  run('commit', '-qam', 'theirs');
+  run('switch', '-q', 'main');
+  await put('a file.txt', 'ours\n');
+  run('commit', '-qam', 'ours');
+  assert.throws(() => run('merge', 'other'));
+  const { model, unmerged } = await collect(dir, { staged: true });
+  assert.deepEqual([model.files, unmerged], [[], ['a file.txt']]);
+});
+
+test('work goes on in a new branch and after a commit without a branch, but not in another branch', async (t) => {
+  const { dir, put, run } = await makeRepo(t, 'branches', { 'a.txt': 'x\n' });
+  const draftOf = async () => {
+    const { model } = await collect(dir);
+    return { branch: model.branch };
+  };
+  const continues = async (draft) => (await collect(dir)).continues(draft);
+  run('branch', 'older');
+  await put('a.txt', 'y\n');
+  run('commit', '-qam', 'main goes on');
+  const main = await draftOf();
+  run('switch', '-qc', 'feature');
+  assert.equal(await continues(main), true, 'made from it');
+  run('switch', '-q', 'older');
+  assert.equal(await continues(main), false, 'other work');
+  assert.equal(await continues({ branch: 'deleted-since' }), true, 'nobody can go back to it');
+  run('switch', '-q', '--detach');
+  const detached = await draftOf();
+  await put('a.txt', 'z\n');
+  run('commit', '-qam', 'no branch');
+  assert.equal(await continues(detached), true);
 });

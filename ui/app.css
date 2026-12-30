@@ -557,10 +557,13 @@ main {
 main:focus {
   outline: none;
 }
-.banner {
+/* On the box and not on the text in it: something sticky stays inside its parent. */
+#banner {
   position: sticky;
   inset-block-start: 0;
   z-index: 5;
+}
+.banner {
   padding: 10px 20px;
   background: var(--del);
   color: var(--text);
@@ -1520,7 +1523,10 @@ legend {
   .tree .leaf[aria-current="true"],
   .segments i.on,
   .outbox .fuse,
-  td.sel {
+  td.sel,
+  td.sel.code,
+  td.sel.num.add,
+  td.sel.num.del {
     forced-color-adjust: none;
     background: Highlight;
     color: HighlightText;

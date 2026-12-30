@@ -66,7 +66,7 @@
 
   // --- Server ---------------------------------------------------------------------------------
 
-  async function call(method, url, body) {
+  async function call(method, url, body, options) {
     let res;
     try {
       res = await fetch(url, {
@@ -74,6 +74,7 @@
         credentials: 'same-origin',
         headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body),
+        ...options,
       });
     } catch (_) {
       const err = new Error('difficode is not answering.');
@@ -124,6 +125,10 @@
     phase: 'review',
     markdown: '',
     saveFailed: false,
+    unsaved: false,
+    leaving: false,
+    revision: undefined,
+    guessed: false, // the verdict is what the dialog suggested
   };
 
   const mine = (t) => t.comments.some((c) => c.author === 'you');
@@ -138,10 +143,13 @@
   const shownFiles = () => S.files.filter((f) => !f.hidden);
   const fileThreads = (f) => S.threads.filter((t) => t.path === f.path);
 
-  function payload() {
+  const TAB = uid('tab');
+  function payload(verdict = S.verdict) {
     return {
       hash: S.model.hash, // the code these lines belong to
-      verdict: S.verdict,
+      revision: S.revision, // the review as this tab knows it
+      tab: TAB,
+      verdict,
       summary: S.summary,
       viewed: [...S.viewed],
       threads: S.threads.map((t) => ({
@@ -152,23 +160,34 @@
         resolved: t.resolved,
         outdated: t.outdated,
         quote: quoteFor(t),
-        comments: t.comments,
+        comments: t.comments.map(({ _edit, ...c }) => c),
       })),
     };
   }
 
   let saveTimer = 0;
+  let saving = Promise.resolve();
+  let saves = 0; // goes up when a save starts and when it ends
   function save() {
+    S.unsaved = true;
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(async () => {
-      if (S.phase !== 'review') return;
+    saveTimer = setTimeout(saveNow, 400);
+  }
+  /** One save after another, because each has to name what the one before it stored. */
+  function saveNow() {
+    clearTimeout(saveTimer);
+    saving = saving.then(async () => {
+      if (S.phase !== 'review' || !S.unsaved) return;
+      S.unsaved = false;
+      saves++;
       try {
-        await api.saveDraft(payload());
+        S.revision = (await api.saveDraft(payload())).revision;
         if (S.saveFailed) {
           S.saveFailed = false;
           banner('');
         }
       } catch (err) {
+        S.unsaved = true;
         S.saveFailed = true;
         banner(
           err.offline
@@ -176,7 +195,26 @@
             : `Changes are not being saved: ${err.message}`,
         );
       }
-    }, 400);
+      saves++;
+    });
+    return saving;
+  }
+
+  /** The page goes away, so the last change is sent in a way that outlives it. */
+  window.addEventListener('pagehide', () => {
+    if (S.unsaved && S.phase === 'review' && !S.leaving && !api.demo) call('PUT', '/api/draft', payload(), { keepalive: true }).catch(() => {});
+  });
+  // Browsers send no more than 64 KB from a page that is gone.
+  const fitsLastCall = () => new Blob([JSON.stringify(payload())]).size < 60_000;
+  window.addEventListener('beforeunload', (e) => {
+    if (S.phase !== 'review' || !S.model || S.leaving || api.demo) return;
+    if (!unfinishedCount() && !S.saveFailed && !(S.unsaved && !fitsLastCall())) return;
+    e.preventDefault();
+    e.returnValue = ''; // Safari before 17 asks only with this
+  });
+  function reload() {
+    S.leaving = true; // the reviewer was asked already
+    location.reload();
   }
 
   // --- Diff model -----------------------------------------------------------------------------
@@ -218,13 +256,18 @@
   /** The rows of a list of blocks, and where each line is among them. */
   function indexRows(blocks) {
     const flat = [];
-    for (const block of blocks) if (block.type === 'rows') flat.push(...block.rows);
+    const runs = []; // where a piece without hidden lines starts
+    for (const block of blocks) {
+      if (block.type !== 'rows') continue;
+      runs.push(flat.length);
+      for (const row of block.rows) flat.push(row);
+    }
     const keys = new Map();
     flat.forEach((row, i) => keys.set(rowKey(row), i));
     flat.forEach((row, i) => {
       if (row.t === 'ctx' && !row.past && !keys.has(`o${row.o}`)) keys.set(`o${row.o}`, i);
     });
-    return { flat, keys };
+    return { flat, keys, runs };
   }
 
   /** Rebuilds the flat row list and where each of the file's threads sits in it. */
@@ -258,14 +301,22 @@
     const loc = locate(source, t);
     if (!loc) return t.quote || [];
     // For a long range, the lines next to the comment say the most.
-    const from = Math.max(loc[0], loc[1] - 39);
-    return source.flat.slice(from, loc[1] + 1).map((row) => ({ t: row.t, s: row.s }));
+    // Lines from both sides of hidden ones would read as if they followed each other.
+    const run = source.runs.filter((i) => i <= loc[1]).pop();
+    const from = Math.max(loc[0], loc[1] - 39, run);
+    // The server keeps this much of a line. One of a minified file can be megabytes long.
+    return source.flat.slice(from, loc[1] + 1).map((row) => ({ t: row.t, s: row.s.slice(0, 2000) }));
   }
 
   function lineLabel(t, capital) {
     if (!t.start) return t.outdated ? 'changed code' : capital ? 'Whole file' : 'whole file';
-    const same = t.start.line === t.end.line && t.start.side === t.end.side;
-    const text = same ? `line ${t.end.line}` : `lines ${t.start.line}–${t.end.line}`;
+    const { start, end } = t;
+    const text =
+      start.side !== end.side
+        ? `${start.side} line ${start.line} to ${end.side} line ${end.line}`
+        : start.line === end.line
+        ? `line ${end.line}`
+        : `lines ${start.line}–${end.line}`;
     return capital ? text[0].toUpperCase() + text.slice(1) : text;
   }
 
@@ -315,16 +366,30 @@
   /** Comment text: line breaks kept, `inline code` and ``` fences shown as code. Nothing is parsed as HTML. */
   function richText(text) {
     const box = h('div', { class: 'text' });
-    text.split(/```[^\n]*\n?/).forEach((part, i) => {
-      if (i % 2 === 1) {
-        box.append(h('pre', {}, h('code', {}, part.replace(/\n$/, ''))));
-        return;
+    const inline = (part) => {
+      let done = 0;
+      // As in Markdown, a run of backticks ends at the next run of the same length.
+      for (const m of part.matchAll(/(`+)([^`]|[^`].*?[^`])\1(?!`)/gs)) {
+        box.append(part.slice(done, m.index), h('code', {}, m[2]));
+        done = m.index + m[0].length;
       }
-      part.split('`').forEach((piece, j, all) => {
-        if (j % 2 === 1 && j < all.length - 1) box.append(h('code', {}, piece));
-        else box.append(j % 2 === 1 ? '`' + piece : piece);
-      });
-    });
+      box.append(part.slice(done));
+    };
+    let code = null; // the lines of an open fence
+    let plain = [];
+    for (const line of text.split('\n')) {
+      if (code && /^\s*```\s*$/.test(line)) {
+        box.append(h('pre', {}, h('code', {}, code.join('\n'))));
+        code = null;
+      } else if (code) code.push(line);
+      else if (/^\s*```[\w+#.-]*\s*$/.test(line)) {
+        if (plain.length) inline(`${plain.join('\n')}\n`);
+        plain = [];
+        code = [];
+      } else plain.push(line);
+    }
+    if (code) box.append(h('pre', {}, h('code', {}, code.join('\n'))));
+    inline(plain.join('\n'));
     return box;
   }
 
@@ -354,6 +419,11 @@
       oninput: () => {
         autosize(area);
         onInput(area.value);
+        const drop = area.parentElement.querySelector(':scope > .row-actions .drop');
+        if (drop && drop.dataset.sure) {
+          delete drop.dataset.sure;
+          drop.textContent = 'Cancel';
+        }
       },
       onkeydown: (e) => {
         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
@@ -401,7 +471,7 @@
   }
 
   function commentEl(t, c) {
-    const editing = t._edit && t._edit.id === c.id;
+    const editing = c._edit !== undefined;
     const el = h('li', { class: 'comment', dataset: { comment: c.id } });
     const tools = h('span', { class: 'tools' });
     // What the agent already got stays as it was sent.
@@ -412,8 +482,8 @@
           type: 'button',
           dataset: { edit: c.id },
           onclick: () => {
-            t._edit = { id: c.id, text: c.body };
-            S.focus = `[data-thread="${t.id}"] .edit`;
+            c._edit = c.body;
+            S.focus = `[data-comment="${c.id}"] .edit`;
             rerender(t.path);
           },
         }, 'Edit'),
@@ -425,7 +495,8 @@
             const button = e.currentTarget;
             if (button.dataset.armed) return removeComment(t, c);
             button.dataset.armed = '1';
-            button.textContent = 'Delete for good?';
+            const reply = t.comments.length === 1 && (t._reply || '').trim(); // it goes with the thread
+            button.textContent = reply ? 'Delete, and your reply?' : 'Delete for good?';
             // Not `blur`: Safari does not focus a clicked button, and blurs a focused one before its click.
             const armed = new AbortController();
             const disarm = (event) => {
@@ -453,27 +524,41 @@
       return el;
     }
     const saveEdit = () => {
-      const body = t._edit.text.trim();
+      const body = c._edit.trim();
       if (!body) return;
       c.body = body;
-      t._edit = null;
+      delete c._edit;
       S.focus = `[data-edit="${c.id}"]`;
       rerender(t.path);
       save();
     };
     const cancelEdit = () => {
-      t._edit = null;
+      if (!sureToDrop(el, c._edit.trim() !== c.body)) return;
+      delete c._edit;
       S.focus = `[data-edit="${c.id}"]`;
       rerender(t.path);
     };
     el.append(
-      textArea({ class: 'edit', value: t._edit.text, 'aria-label': 'Edit comment' }, (v) => (t._edit.text = v), saveEdit, cancelEdit),
+      textArea({ class: 'edit', value: c._edit, 'aria-label': 'Edit comment' }, (v) => (c._edit = v), saveEdit, cancelEdit),
       h('div', { class: 'row-actions' },
         h('button', { class: 'btn ink', type: 'button', onclick: saveEdit }, 'Save'),
-        h('button', { class: 'btn quiet', type: 'button', onclick: cancelEdit }, 'Cancel'),
+        h('button', { class: 'btn quiet drop', type: 'button', onclick: cancelEdit }, 'Cancel'),
       ),
     );
     return el;
+  }
+
+  /** Dropping typed text takes two presses, so a slip does not lose it. True when it may go. */
+  function sureToDrop(box, typed) {
+    if (!typed) return true;
+    const button = box && box.querySelector('.drop');
+    if (!button) return false;
+    if (button.dataset.sure) return true;
+    button.dataset.sure = '1';
+    button.setAttribute('aria-live', 'polite');
+    button.textContent = 'Discard the text?';
+    button.scrollIntoView({ block: 'nearest' });
+    return false;
   }
 
   function removeComment(t, c) {
@@ -593,14 +678,18 @@
           button.disabled = !v.trim();
         },
         add,
-        closeComposer,
+        dropComposer,
       ),
       h('div', { class: 'row-actions' },
         button,
-        h('button', { class: 'btn quiet', type: 'button', onclick: closeComposer }, 'Cancel'),
+        h('button', { class: 'btn quiet drop', type: 'button', onclick: dropComposer }, 'Cancel'),
         h('span', { class: 'hint' }, h('kbd', {}, MOD), ' ', h('kbd', {}, 'Enter'), ' adds it'),
       ),
     );
+  }
+
+  function dropComposer() {
+    if (sureToDrop(document.querySelector('.composer'), S.composer.text.trim())) closeComposer();
   }
 
   function closeComposer() {
@@ -746,7 +835,8 @@
     if (at < 0) return;
     if (gap.to === Infinity) gap.to = f.lines.length;
     const size = gap.to - gap.from + 1;
-    const focused = f.tableBox.contains(document.activeElement);
+    // Not when a comment is being typed there by now.
+    const focused = f.tableBox.contains(document.activeElement) && !document.activeElement.matches('textarea');
     let shown = null;
     if (mode === 'probe') mode = size <= SMALL_GAP ? 'all' : null;
     if (mode && size > 0) {
@@ -865,13 +955,33 @@
     if (f.tooLarge) return 'This new file is larger than 1 MB and is not shown.';
     if (f.hunks.length > 0) return '';
     if (f.status === 'renamed') return f.mode ? `Renamed, and the file mode changed: ${f.mode}.` : 'Renamed without changes.';
-    if (f.mode) return `Only the file mode changed: ${f.mode}.`;
+    if (f.mode && f.status === 'modified') return `Only the file mode changed: ${f.mode}.`;
     return f.status === 'deleted' ? 'An empty file was deleted.' : 'Empty file.';
+  }
+
+  /** The text box in use gets the keyboard back when its file is drawn again, as when hidden lines arrive while someone types. */
+  function keepTyping(f) {
+    const area = document.activeElement;
+    if (!area || !area.matches('textarea') || !f.el.contains(area)) return () => {};
+    const { selectionStart, selectionEnd } = area;
+    const [thread, comment] = [area.closest('.thread'), area.closest('.comment')];
+    const selector = area.closest('.composer')
+      ? '.composer textarea'
+      : comment
+      ? `[data-comment="${comment.dataset.comment}"] .edit`
+      : `[data-thread="${thread.dataset.thread}"] .reply`;
+    return () => {
+      const again = f.el.querySelector(selector);
+      if (!again || again === document.activeElement) return;
+      again.focus({ preventScroll: true });
+      again.setSelectionRange(selectionStart, selectionEnd);
+    };
   }
 
   function renderFile(f) {
     f.dirty = true;
     if (S.collapsed.has(f.path) || !f.near) return;
+    const goOn = keepTyping(f);
     f.dirty = false;
     f.rendered = true;
     const message = fileMessage(f);
@@ -884,6 +994,7 @@
     const loose = f.loose.map(threadEl);
     if (S.composer && S.composer.path === f.path && !locate(f, S.composer)) loose.push(composerEl());
     f.looseBox.replaceChildren(...loose);
+    goOn();
     queueFind();
   }
 
@@ -906,6 +1017,7 @@
       ),
     );
     const tagText = f.binary ? 'binary' : f.status === 'modified' ? '' : f.status === 'added' ? 'new' : f.status;
+    const mode = !f.mode || (f.status !== 'added' && !f.hunks.length) ? '' : { '100644 → 100755': 'now executable', '100755 → 100644': 'no longer executable' }[f.mode] || f.mode;
     f.toggle = h('button', {
       class: 'btn icon toggle',
       type: 'button',
@@ -918,6 +1030,7 @@
       path,
       f.stat,
       tagText ? h('span', { class: 'tag' }, tagText) : null,
+      mode ? h('span', { class: 'tag' }, mode) : null,
       f.heavy ? h('span', { class: 'tag' }, 'large diff') : null,
       h('span', { class: 'grow' }),
       h('button', {
@@ -1185,7 +1298,7 @@
     const lo = Math.min(a, b);
     const hi = Math.max(a, b);
     const rows = f.flat.slice(lo, hi + 1).filter((row) => row.t !== 'del' || !row.past);
-    S.lastAnchor = { path: f.path, idx: hi };
+    S.lastAnchor = { path: f.path, key: rowKey(f.flat[hi]) };
     if (rows.length > 1) setPref('ranges', 'known');
     openComposer(f, anchorOf(rows[0]), anchorOf(rows[rows.length - 1]));
   }
@@ -1196,8 +1309,10 @@
     const f = fileOf(button);
     const idx = Number(button.dataset.i);
     e.preventDefault();
-    if (e.shiftKey && S.lastAnchor && S.lastAnchor.path === f.path && S.lastAnchor.idx < f.flat.length) {
-      commentOnRows(f, S.lastAnchor.idx, idx);
+    // By its line, because hidden lines can have been opened above it since.
+    const anchor = e.shiftKey && S.lastAnchor && S.lastAnchor.path === f.path ? f.keys.get(S.lastAnchor.key) : undefined;
+    if (anchor !== undefined) {
+      commentOnRows(f, anchor, idx);
       return;
     }
     drag = { f, from: idx, to: idx, left: f.flat[idx].t === 'del' };
@@ -1640,8 +1755,11 @@
       if (running || document.hidden || S.phase !== 'review') return;
       running = true;
       const before = performance.now();
+      const known = saves;
       const now = await api.changed().catch(() => null); // when difficode is gone, saving says so
       running = false;
+      // During a save of this tab, its answer can be older than what this tab knows.
+      if (now && now.revision !== S.revision && (known !== saves || saves % 2)) now.revision = S.revision;
       if (now && S.phase === 'review') showChanged(now);
       timer = setTimeout(ask, Math.max(4000, 10 * (performance.now() - before)));
     };
@@ -1651,18 +1769,19 @@
   }
 
   let changedKey = '';
-  function showChanged({ files, empty, hash }) {
-    const older = hash !== S.model.hash; // another tab went on to newer code
-    const key = JSON.stringify([files, empty, older]);
-    S.changed = older || files.length > 0;
+  function showChanged({ files, empty, hash, revision }) {
+    const newer = hash !== S.model.hash; // another tab went on to newer code
+    const older = newer || revision !== S.revision; // or with the comments
+    const key = JSON.stringify([files, empty, newer, older]);
+    S.changed = newer || files.length > 0;
     if (key === changedKey) return;
     changedKey = key;
     const box = $('code-changed');
-    if (!S.changed) return box.replaceChildren();
+    if (!S.changed && !older) return box.replaceChildren();
     const names = files.slice(0, 2).map((p) => p.slice(p.lastIndexOf('/') + 1)).join(', ');
     const text = h('p', {},
-      h('b', {}, 'The code has changed'),
-      older ? '. Newer code was loaded in another tab. Go on there, or load it here.' : empty ? '. Nothing is left to review.' : `: ${names}${files.length > 2 ? ` and ${files.length - 2} more` : ''}.`,
+      h('b', {}, S.changed ? 'The code has changed' : 'The review has changed'),
+      !S.changed ? '. It went on in another tab. Go on there, or load it here.' : newer ? '. Newer code was loaded in another tab. Go on there, or load it here.' : empty ? '. Nothing is left to review.' : `: ${names}${files.length > 2 ? ` and ${files.length - 2} more` : ''}.`,
     );
     const load = async (e) => {
       const button = e.currentTarget;
@@ -1674,18 +1793,19 @@
         return;
       }
       if (older) {
-        if (!S.saveFailed || button.dataset.sure) return location.reload();
+        if (!S.unsaved || button.dataset.sure) return reload();
         button.dataset.sure = '1';
         button.textContent = 'Load anyway';
         text.replaceChildren('Your last changes in this tab are not saved. Loading drops them.');
         return;
       }
       button.disabled = true;
-      clearTimeout(saveTimer);
       try {
-        await api.saveDraft(payload());
+        S.unsaved = true;
+        await saveNow();
+        if (S.saveFailed) throw new Error('your last changes could not be saved.');
         await api.refresh();
-        location.reload();
+        reload();
       } catch (err) {
         button.disabled = false;
         text.replaceChildren(`The new code could not be loaded: ${err.message}`);
@@ -1694,7 +1814,7 @@
     box.replaceChildren(
       text,
       h('div', { class: 'row-actions' },
-        empty && !older ? null : h('button', { class: 'btn ink', type: 'button', onclick: load }, 'Load new code'),
+        empty && !older ? null : h('button', { class: 'btn ink', type: 'button', onclick: load }, S.changed ? 'Load new code' : 'Load the review'),
         h('button', { class: 'btn quiet', type: 'button', onclick: () => box.replaceChildren() }, 'Later'),
       ),
     );
@@ -1709,10 +1829,12 @@
     let count = S.composer && S.composer.text.trim() ? 1 : 0;
     for (const t of S.threads) {
       if ((t._reply || '').trim()) count++;
-      if (t._edit) count++;
+      for (const c of t.comments) if (c._edit !== undefined) count++;
     }
     return count;
   }
+
+  const chosenVerdict = () => finishDialog.querySelector('input[name="verdict"]:checked')?.value;
 
   /** What is about to be sent, and what would get lost with it. */
   function renderRecap() {
@@ -1727,14 +1849,15 @@
     if (unsaved) warn(`${plural(unsaved, 'comment box still has', 'comment boxes still have')} unsaved text, which will not be sent.`);
     const open = sent.filter((t) => !t.resolved).length;
     if (S.changed) warn('The code has changed since you opened this page.');
-    if (open && S.verdict === 'approve') recap.append(` ${plural(open, 'open thread does', 'open threads do')} not block the approval, and ${open === 1 ? 'comes' : 'come'} back in the next review.`);
+    if (open && chosenVerdict() === 'approve') recap.append(` ${plural(open, 'open thread does', 'open threads do')} not block the approval, and ${open === 1 ? 'comes' : 'come'} back in the next review.`);
   }
 
   function openFinish() {
     if (S.phase !== 'review' || !S.model || finishDialog.open) return;
-    if (!S.verdict) S.verdict = S.threads.some((t) => !t.resolved && mine(t)) ? 'changes' : 'approve';
+    // Only a suggestion: with the next comment it can be another one.
+    const verdict = S.verdict || (S.threads.some((t) => !t.resolved && mine(t)) ? 'changes' : 'approve');
     $('summary').value = S.summary;
-    for (const radio of finishDialog.querySelectorAll('input[name="verdict"]')) radio.checked = radio.value === S.verdict;
+    for (const radio of finishDialog.querySelectorAll('input[name="verdict"]')) radio.checked = radio.value === verdict;
     renderRecap();
     $('finish-error').hidden = true;
     finishDialog.showModal();
@@ -1743,17 +1866,24 @@
 
   async function submitReview() {
     const button = $('submit');
+    if (button.disabled || S.phase !== 'review') return; // two presses of the keyboard come faster than an answer
     button.disabled = true;
     $('finish-error').hidden = true;
     try {
+      const verdict = chosenVerdict();
       clearTimeout(saveTimer);
-      const state = await api.submit(payload());
+      await saving;
+      const state = await api.submit(payload(verdict));
+      S.revision = state.revision;
+      S.unsaved = false;
+      S.guessed = !S.verdict;
+      S.verdict = verdict;
       finishDialog.close();
       enterOutbox(state);
     } catch (err) {
       $('finish-error').hidden = false;
       $('finish-error').textContent = err.offline
-        ? 'difficode is not running any more, so the review cannot be sent. Start it again in the terminal and reload this page. Saved comments come back.'
+        ? 'difficode is not running any more, so the review cannot be sent. Keep this tab open, start difficode again and open its new link. Then submit here again.'
         : err.message;
     } finally {
       button.disabled = false;
@@ -1815,6 +1945,8 @@
     // Read once with the button. As a live region the countdown would be read out all the time.
     $('outbox-lead').setAttribute('aria-live', 'off');
     const undoButton = h('button', { class: 'btn primary', type: 'button', 'aria-describedby': 'outbox-lead', onclick: undo }, 'Undo');
+    // It gets the focus while the Enter that submitted can still be held down.
+    undoButton.addEventListener('keydown', (e) => e.repeat && e.preventDefault());
     outboxActions(
       undoButton,
       // The demo is a page of the website, so it stays open.
@@ -1857,6 +1989,10 @@
     if (S.phase !== 'submitted') return;
     try {
       await api.undo();
+      if (S.guessed) {
+        S.verdict = null;
+        save();
+      }
       leaveOutbox();
     } catch (err) {
       if (err.offline) return showSent(false);
@@ -2074,8 +2210,8 @@
         $('help-dialog').showModal();
         break;
       case 'Escape':
-        if (S.composer) closeComposer();
-        else closeFind();
+        if (find.open) closeFind();
+        else if (S.composer) dropComposer();
         return;
       default:
         return;
@@ -2110,6 +2246,7 @@
     }
 
     S.model = data.model;
+    S.revision = data.revision;
     S.agentSummary = data.agentSummary || '';
     S.since = data.since || null;
     S.files = data.model.files;

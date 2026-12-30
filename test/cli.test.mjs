@@ -356,9 +356,10 @@ const NO_PORT = `import net from 'node:net';
 net.Server.prototype.listen = function () { process.nextTick(() => this.emit('error', deny('listen'))); return this; };`;
 const NO_WRITE = `import { promises } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-for (const name of ['appendFile', 'rm']) promises[name] = async () => { throw deny(name); };
+for (const name of ['appendFile', 'writeFile', 'rm']) promises[name] = async () => { throw deny(name); };
 syncBuiltinESMExports();`;
-const NO_CONNECTION = "globalThis.fetch = async () => { throw new TypeError('fetch failed', { cause: deny('connect') }); };";
+const NO_CONNECTION = `import net from 'node:net';
+net.Socket.prototype.connect = function () { process.nextTick(() => this.destroy(deny('connect'))); return this; };`;
 
 test('in a sandbox that keeps wait from asking, an open review is neither over nor deleted', async (t) => {
   const { repo, dir } = await fakeSession(t, 'sandbox-open', () => {});
@@ -433,9 +434,9 @@ test('an error nobody expected has its own exit code and its details', async () 
 
 test('a port the system refuses, or one that is no whole number, does not stop the review', async () => {
   const repo = await makeRepo('ports');
-  for (const port of ['1', '7433.4']) {
+  for (const port of ['1', '6000', '7433.4']) {
     const run = start(repo, '--port', port);
-    await linkFrom(run);
+    assert.notEqual(new URL(await linkFrom(run)).port, '6000', 'no browser opens this one');
     run.child.kill();
     await run.done;
   }
@@ -471,4 +472,208 @@ test('--open hands the link to the system, and a missing opener is only a note',
   assert.equal(seen, link);
   await reviewAt(link);
   assert.equal((await run.done).code, 0);
+});
+
+const stored = (repo, name) => path.join(repo, '.git', 'difficode', name);
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('two starts at the same time leave one review, and wait finds it', async () => {
+  const repo = await makeRepo('parallel');
+  const waiting = [];
+  try {
+    await cli(repo, '--detach', '--port', '0');
+    waiting.push(start(repo, 'wait', '--timeout', '60'));
+    await pause(300);
+    const runs = await Promise.all([1, 2, 3].map(() => cli(repo, '--detach', '--port', '0')));
+    const links = runs.filter((run) => run.code === 0).map((run) => run.stdout.trim());
+    const { url } = JSON.parse(await readFile(stored(repo, 'session.json'), 'utf8'));
+    assert.ok(links.includes(url), JSON.stringify(runs));
+    for (const run of runs) if (run.code !== 0) assert.match(run.stderr, /another review was started here at the same time/);
+    for (const link of links) {
+      const answers = await fetch(`${new URL(link).origin}/api/ping`).then(() => true, () => false);
+      assert.equal(answers, link === url, 'only the last one is still there');
+    }
+    assert.equal(waiting[0].child.exitCode, null, 'wait goes on with the new session');
+    await reviewAt(url);
+    assert.match((await waiting[0].done).stdout, /Why capitals\?/);
+  } finally {
+    waiting[0]?.child.kill();
+    await cli(repo, 'stop');
+  }
+});
+
+test('a lock that a crash left behind does not stop the next start', async () => {
+  const repo = await makeRepo('lock');
+  const dead = spawn(process.execPath, ['-e', '']);
+  await new Promise((resolve) => dead.on('close', resolve));
+  await mkdir(stored(repo, ''), { recursive: true });
+  await writeFile(stored(repo, 'start.lock'), String(dead.pid));
+  try {
+    assert.equal((await cli(repo, '--detach', '--port', '0')).code, 0);
+    await assert.rejects(access(stored(repo, 'start.lock')), { code: 'ENOENT' });
+  } finally {
+    await cli(repo, 'stop');
+  }
+});
+
+test('comments that cannot be read are kept, and never taken for none', async () => {
+  const repo = await makeRepo('damaged');
+  await mkdir(stored(repo, ''), { recursive: true });
+  await writeFile(stored(repo, 'draft.json'), '{"threads": [{"id": "t1", "comm');
+  try {
+    const run = await cli(repo, '--detach', '--port', '0');
+    assert.equal(run.code, 0);
+    assert.match(run.stderr, /the stored comments are damaged and could not be read\. The file is kept as .*draft-unreadable-\d+\.json/);
+    await cli(repo, 'stop');
+    const cleaned = await cli(repo, 'clean');
+    assert.match(cleaned.stderr, /kept draft-unreadable-\d+\.json in /);
+    const [name, ...others] = await readdir(stored(repo, ''));
+    assert.deepEqual(others, []);
+    assert.equal(await readFile(stored(repo, name), 'utf8'), '{"threads": [{"id": "t1", "comm');
+  } finally {
+    await cli(repo, 'stop');
+  }
+});
+
+test('comments the system does not let it read stop the start', { skip: process.platform === 'win32' || process.getuid() === 0 }, async () => {
+  const repo = await makeRepo('unreadable');
+  await mkdir(stored(repo, ''), { recursive: true });
+  await writeFile(stored(repo, 'draft.json'), '{"threads": []}');
+  await chmod(stored(repo, 'draft.json'), 0o000);
+  for (const command of ['--detach', 'clean']) {
+    const run = await cli(repo, command);
+    assert.equal(run.code, 70);
+    assert.match(run.stderr, /not allowed to read .*draft\.json \(EACCES\)/);
+  }
+  await access(stored(repo, 'draft.json'));
+});
+
+test('a folder that can only be read leaves no server behind', { skip: process.platform === 'win32' || process.getuid() === 0 }, async () => {
+  const repo = await makeRepo('read-only');
+  await mkdir(stored(repo, ''), { recursive: true });
+  await writeFile(stored(repo, 'server.log'), '');
+  await chmod(stored(repo, ''), 0o555);
+  try {
+    for (const args of [['--detach'], []]) {
+      const run = await cli(repo, ...args);
+      assert.equal(run.code, 70);
+      assert.match(run.stderr, /not allowed to write to .*difficode \(EACCES\)/);
+    }
+  } finally {
+    await chmod(stored(repo, ''), 0o755);
+  }
+});
+
+test('a session that cannot be stored ends, instead of running where nobody finds it', async () => {
+  const repo = await makeRepo('unstored');
+  await mkdir(path.join(stored(repo, 'session.json'), 'in the way'), { recursive: true });
+  const run = await cli(repo, '--port', '0');
+  assert.equal(run.code, 70);
+  assert.match(run.stderr, /unexpected error/);
+});
+
+test('a proxy for other addresses does not hide an open review', async () => {
+  const repo = await makeRepo('proxy');
+  const env = { ...process.env, NODE_USE_ENV_PROXY: '1', HTTP_PROXY: 'http://127.0.0.1:9', http_proxy: 'http://127.0.0.1:9' };
+  delete env.NO_PROXY;
+  delete env.no_proxy;
+  try {
+    await cli(repo, '--detach', '--port', '0');
+    assert.equal((await startWith(env, repo, 'wait', '--timeout', '0').done).code, 3);
+    assert.equal((await startWith(env, repo, 'clean').done).code, 3);
+    assert.equal((await startWith(env, repo, 'stop').done).code, 0);
+  } finally {
+    await cli(repo, 'stop');
+  }
+});
+
+test('text from a pipe reaches the background session', { skip: process.platform === 'win32' }, async () => {
+  const repo = await makeRepo('pipe');
+  try {
+    const child = spawn(process.execPath, [BIN, '--detach', '--port', '0', '--summary', '@/dev/stdin'], { cwd: repo, stdio: ['pipe', 'pipe', 'inherit'] });
+    let link = '';
+    child.stdout.setEncoding('utf8').on('data', (s) => (link += s));
+    child.stdin.end('\uFEFFSaid through a pipe.');
+    assert.equal(await new Promise((resolve) => child.on('close', resolve)), 0);
+    assert.equal((await reviewAt(link.trim())).agentSummary, 'Said through a pipe.');
+    assert.deepEqual((await readdir(stored(repo, ''))).filter((name) => name.startsWith('agent-')), [], 'nothing is left of it');
+  } finally {
+    await cli(repo, 'stop');
+  }
+});
+
+test('stop ends a review in the foreground as one without a review, and Ctrl+C as cancelled', { skip: process.platform === 'win32' }, async () => {
+  const repo = await makeRepo('ended');
+  const run = start(repo, '--port', '0');
+  await linkFrom(run);
+  assert.equal((await cli(repo, 'stop')).code, 0);
+  assert.equal((await run.done).code, 4);
+  const cancelled = start(repo, '--port', '0');
+  await linkFrom(cancelled);
+  cancelled.child.kill('SIGINT');
+  assert.equal((await cancelled.done).code, 130);
+});
+
+test('a reader that stops early, an option after --, and an empty value', { skip: process.platform === 'win32' }, async () => {
+  const repo = await makeRepo('edges');
+  try {
+    const run = await cli(repo, '--detach', '--port', '0', '--', 'HEAD');
+    assert.equal(run.code, 0, run.stderr);
+    await reviewAt(run.stdout.trim());
+    await cli(repo, 'wait');
+    await writeFile(stored(repo, 'review.md'), 'line\n'.repeat(200_000));
+    const child = spawn(process.execPath, [BIN, 'wait'], { cwd: repo, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', (s) => (stderr += s));
+    child.stdout.once('data', () => child.stdout.destroy());
+    assert.deepEqual([await new Promise((resolve) => child.on('close', resolve)), stderr], [0, '']);
+  } finally {
+    await cli(repo, 'stop');
+  }
+  for (const option of ['--timeout', '--undo', '--context', '--port']) {
+    const refused = option === '--timeout' ? await cli(repo, 'wait', option, '') : await cli(repo, option, '');
+    assert.equal(refused.code, 2, option);
+  }
+});
+
+test('open threads come along to a new branch, and wait for theirs when other work is reviewed', async () => {
+  const repo = await makeRepo('branch');
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, stdio: 'pipe' });
+  git('branch', 'other');
+  const detach = async () => {
+    const run = await cli(repo, '--detach', '--port', '0');
+    assert.equal(run.code, 0, run.stderr);
+    return { ...run, link: run.stdout.trim() };
+  };
+  const general = { id: 'g1', path: null, start: null, end: null, comments: [{ id: 'c9', author: 'you', body: 'Add tests.', at: 1 }] };
+  try {
+    await reviewAt((await detach()).link, { threads: [general] });
+    await cli(repo, 'wait');
+    git('checkout', '-q', '-b', 'feature');
+    const next = await detach();
+    assert.match(next.stderr, /1 open thread from the last review, not answered yet: g1/);
+    await reviewAt(next.link, { threads: [general] });
+    await cli(repo, 'wait');
+    git('commit', '-qam', 'the change');
+    git('switch', '-q', 'other');
+    await writeFile(path.join(repo, 'a.txt'), 'other work\n');
+    assert.match((await detach()).stderr, /1 open thread from feature will come back when that branch is reviewed again/);
+  } finally {
+    await cli(repo, 'stop');
+  }
+});
+
+test('a note behind the end of its file is shown on the whole file', async () => {
+  const repo = await makeRepo('behind');
+  const notes = path.join(tmp, 'behind.json');
+  await writeFile(notes, `\uFEFF${JSON.stringify([{ path: 'a.txt', line: 9999, body: 'Where?' }])}`);
+  try {
+    const run = await cli(repo, '--detach', '--port', '0', '--notes', notes, '--summary', 'x'.repeat(20_001));
+    assert.match(run.stderr, /a note on a\.txt is for line 9999, but the file has 3/);
+    assert.match(run.stderr, /--summary is longer than 20,000 characters/);
+    const { draft } = await reviewAt(run.stdout.trim());
+    assert.deepEqual([draft.threads[0].path, draft.threads[0].end], ['a.txt', null]);
+  } finally {
+    await cli(repo, 'stop');
+  }
 });

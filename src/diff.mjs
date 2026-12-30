@@ -1,10 +1,14 @@
 // Parses `git diff` unified output. Pure: no I/O, so it is tested on fixed strings.
 
-const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/;
+// The text after the second @@ is a line of the file and can hold any character. Without the last flag, `.` stops at
+// some of them, and the whole hunk would be missing.
+const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/s;
+const KINDS = { 100755: 'executable', 120000: 'symlink', 160000: 'submodule' };
 
 /**
  * @returns {Array<object>} one entry per file: path, oldPath (renames only), status
- * ('added' | 'deleted' | 'modified' | 'renamed'), binary, blob (binary only), mode, additions, deletions and hunks.
+ * ('added' | 'deleted' | 'modified' | 'renamed'), binary, blob (git's id of the new content), mode, additions,
+ * deletions and hunks. `kind` is what an added or deleted file is: 'file' | 'executable' | 'symlink' | 'submodule'.
  * A row is { t: 'ctx' | 'add' | 'del', o?: oldLine, n?: newLine, s: text, noEol?: true }.
  * Hunk starts are normalised to the first line the hunk covers, also when a side is empty.
  */
@@ -82,9 +86,6 @@ export function parseDiff(text) {
     if (f._oldMode && f._newMode && f._oldMode !== f._newMode) f.mode = `${f._oldMode} → ${f._newMode}`;
     delete f._oldMode;
     delete f._newMode;
-    // The patch of a binary file says nothing about its content, so this tells one version from another.
-    if (f.binary && f._blob) f.blob = f._blob;
-    delete f._blob;
   }
   return files;
 }
@@ -118,12 +119,17 @@ function splitGitLine(rest) {
 }
 
 function readHeader(file, line) {
-  if (line.startsWith('new file mode ')) file.status = 'added';
-  else if (line.startsWith('deleted file mode ')) file.status = 'deleted';
+  const created = /^(new|deleted) file mode (\d+)/.exec(line);
+  if (created) {
+    file.status = created[1] === 'new' ? 'added' : 'deleted';
+    file.kind = KINDS[created[2]] ?? 'file';
+  }
   else if (line.startsWith('old mode ')) file._oldMode = line.slice(9);
   else if (line.startsWith('new mode ')) file._newMode = line.slice(9);
-  else if (line.startsWith('index ')) file._blob = /\.\.([0-9a-f]+)/.exec(line)?.[1];
-  else if (line.startsWith('rename from ')) {
+  else if (line.startsWith('index ')) {
+    const blob = /\.\.([0-9a-f]+)/.exec(line)?.[1];
+    if (blob && !/^0+$/.test(blob)) file.blob = blob;
+  } else if (line.startsWith('rename from ')) {
     file.oldPath = unquote(line.slice(12));
     file.status = 'renamed';
   } else if (line.startsWith('rename to ')) {
@@ -168,9 +174,10 @@ export function unquote(s) {
   const bytes = [];
   const body = s.slice(1, -1);
   for (let i = 0; i < body.length; i++) {
-    const c = body[i];
+    const c = String.fromCodePoint(body.codePointAt(i));
     if (c !== '\\') {
       for (const b of Buffer.from(c, 'utf8')) bytes.push(b);
+      i += c.length - 1;
       continue;
     }
     const next = body[++i];
@@ -183,3 +190,6 @@ export function unquote(s) {
   }
   return Buffer.from(bytes).toString('utf8');
 }
+
+/** False when the file was written again after the diff was read: these are not the lines the diff shows. */
+export const fitsDiff = (file, lines) => file.hunks.every((h) => h.rows.every((r) => r.t === 'del' || lines[r.n - 1] === r.s));

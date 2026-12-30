@@ -169,6 +169,7 @@ test('a comment box opened near the bottom of the window is fully visible', asyn
   await expect(page.locator('.composer')).toBeInViewport({ ratio: 1 });
   await page.keyboard.type('Visible.');
   await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
   await expect(page.locator('.composer')).toHaveCount(0);
 });
 

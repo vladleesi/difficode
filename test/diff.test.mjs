@@ -100,3 +100,11 @@ test('unquotes git path escapes, including UTF-8 bytes', () => {
   const [file] = parseDiff('diff --git "a/q\\"uote.txt" "b/q\\"uote.txt"\nnew file mode 100644\n');
   assert.equal(file.path, 'q"uote.txt');
 });
+
+test('a hunk is read whatever its heading holds, and so is a name with an emoji and a quote', () => {
+  for (const odd of ['progress 1%\rdone', 'a\u2028b', 'a\u2029b']) {
+    const [file] = parseDiff(`diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -9 +9 @@ ${odd}\n-old\n+new\n`);
+    assert.deepEqual([file.additions, file.deletions, file.hunks[0].section], [1, 1, odd], JSON.stringify(odd));
+  }
+  assert.equal(unquote('"say \\"😀\\".txt"'), 'say "😀".txt');
+});

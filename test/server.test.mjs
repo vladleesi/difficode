@@ -271,7 +271,9 @@ test('a page that is opened gets the code as it is now, and an older tab cannot 
     assert.equal((await request('PUT', '/api/draft', { hash: 'h1', threads })).status, 200);
     now = state('h2', ['zero', 'one', 'two']);
     for (const page of await Promise.all([open(), open()])) assert.deepEqual([page.model.hash, page.draft.threads[0].end.line], ['h2', 3]);
-    assert.deepEqual(await (await request('GET', '/api/changed')).json(), { files: [], empty: false, hash: 'h2' });
+    const { revision, ...changed } = await (await request('GET', '/api/changed')).json();
+    assert.deepEqual(changed, { files: [], empty: false, hash: 'h2' });
+    assert.equal(revision, (await open()).revision);
 
     for (const [method, url] of [['PUT', '/api/draft'], ['POST', '/api/submit']]) {
       const refused = await request(method, url, { hash: 'h1', verdict: 'approve', threads: [] });
@@ -302,7 +304,11 @@ test('the page can ask what changed meanwhile, and load it with its comments in 
   const server = await startServer({ ...now, recollect: async () => now ?? Promise.reject(new Error('rebase')), agent: { summary: '', threads: [] }, store, uiDir: UI_DIR, port: 0, undoSeconds: 60 });
   const request = (method, url, body) =>
     fetch(`http://127.0.0.1:${server.port}${url}`, { method, headers: { Cookie: server.cookie, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
-  const changed = async () => (await request('GET', '/api/changed')).json();
+  const changed = async () => {
+    const { revision, ...rest } = await (await request('GET', '/api/changed')).json();
+    assert.match(revision, /^[0-9a-f]{16}$/);
+    return rest;
+  };
   try {
     assert.deepEqual(await changed(), { files: [], empty: false, hash: 'h1' });
     const at = { side: 'new', line: 2 };
@@ -311,6 +317,8 @@ test('the page can ask what changed meanwhile, and load it with its comments in 
 
     now = state('h2', ['zero', 'one', 'two']);
     assert.deepEqual(await changed(), { files: ['a.kt'], empty: false, hash: 'h1' });
+    const stale = await request('GET', '/api/file?path=a.kt');
+    assert.deepEqual([stale.status, (await stale.json()).error], [409, 'it was changed. Load the new code first.'], 'its lines are not those on the page');
     assert.equal((await request('POST', '/api/refresh', {})).status, 200);
     const { model: fresh, draft } = await (await request('GET', '/api/review')).json();
     assert.deepEqual([fresh.hash, draft.viewed, draft.threads[0].end.line], ['h2', [], 3]);
@@ -331,5 +339,110 @@ test('the page can ask what changed meanwhile, and load it with its comments in 
   } finally {
     server.close();
     await server.closed;
+  }
+});
+
+const noted = (id) => ({ id, path: 'a.kt', start: null, end: null, comments: [{ id: `c-${id}`, author: 'you', body: id, at: 1 }] });
+
+test('a tab cannot overwrite comments it has not seen', async () => {
+  const { server, store, request } = await start('tabs', 60);
+  const load = async () => (await request('GET', '/api/review')).json();
+  const save = (tab, revision, ...ids) => request('PUT', '/api/draft', { tab, revision, hash: 'm', threads: ids.map(noted) });
+  let last;
+  try {
+    const { revision } = await load();
+    const saved = await save('A', revision, 'a1');
+    assert.equal(saved.status, 200);
+    const next = (await saved.json()).revision;
+    assert.notEqual(next, revision);
+    for (const refused of [await save('B', revision, 'b1'), await request('POST', '/api/submit', { tab: 'B', revision, verdict: 'approve', threads: [] })]) {
+      assert.equal(refused.status, 409);
+      assert.match((await refused.json()).error, /went on in another tab/);
+    }
+    assert.equal((await save('A', revision, 'a1', 'a2')).status, 200, 'the tab that saved last, when it did not hear back');
+    last = await load();
+    assert.deepEqual(last.draft.threads.map((t) => t.id), ['a1', 'a2']);
+    assert.equal((await save('B', last.revision, 'a1', 'a2', 'b1')).status, 200, 'after loading them it may');
+    last = await load();
+  } finally {
+    await server.close();
+  }
+
+  // The same review in a new session: a tab that was open all the time can still save what it could not.
+  const again = await start('tabs', 60);
+  try {
+    assert.equal((await again.request('PUT', '/api/draft', { tab: 'B', revision: last.revision, hash: 'm', threads: ['a1', 'a2', 'b1', 'b2'].map(noted) })).status, 200);
+  } finally {
+    await again.server.close();
+  }
+  const { revision } = await store.readJson('draft.json');
+  const agent = { summary: '', threads: [{ ...noted('n'), comments: [{ id: 'c', author: 'agent', body: 'New note.', at: 0 }] }] };
+  const other = await startServer({ model, readNewSide: async () => null, agent, store, uiDir: UI_DIR, port: 0, undoSeconds: 60 });
+  try {
+    const refused = await fetch(`http://127.0.0.1:${other.port}/api/draft`, { method: 'PUT', headers: { Cookie: other.cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ revision, threads: [] }) });
+    assert.equal(refused.status, 409, 'it does not know the note that came with the new session');
+  } finally {
+    await other.close();
+  }
+});
+
+test('a comment that is too long is refused with the reason, not cut', async () => {
+  const { server, request } = await start('long', 60);
+  const long = { ...review, threads: [{ ...review.threads[0], comments: [{ id: 'c1', author: 'you', body: 'x'.repeat(20_001) }] }] };
+  try {
+    for (const [method, url] of [['PUT', '/api/draft'], ['POST', '/api/submit']]) {
+      const refused = await request(method, url, long);
+      assert.equal(refused.status, 413);
+      assert.match((await refused.json()).error, /^A comment on a\.kt is longer than 20,000 characters/);
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test('two submits at once are one, and its undo leaves no timer behind', async () => {
+  const { server, request } = await start('twice', 0.6);
+  try {
+    const both = await Promise.all([request('POST', '/api/submit', review), request('POST', '/api/submit', review)]);
+    assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+    assert.equal((await request('POST', '/api/undo', {})).status, 200);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal((await request('POST', '/api/submit', review)).status, 200);
+    await new Promise((resolve) => setTimeout(resolve, 350)); // the first one would have been sent by now
+    assert.equal((await (await request('GET', '/api/state')).json()).phase, 'submitted');
+  } finally {
+    await server.close();
+  }
+});
+
+test('a review on its way is delivered even when the session is ended right then', async () => {
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  const { server, store, request } = await start('ending', 60, (inner) => ({
+    ...inner,
+    write: async (name, content) => {
+      if (name === 'review.md') await held;
+      return inner.write(name, content);
+    },
+  }));
+  await request('POST', '/api/submit', review);
+  const sending = request('POST', '/api/send', {}).catch(() => null); // the page may not hear back
+  while ((await store.readText('review.json')) === null) await new Promise((resolve) => setTimeout(resolve, 5));
+  const closing = server.close();
+  release();
+  const outcome = await Promise.race([server.sent, server.closed.then(() => null)]);
+  assert.equal(outcome?.result.verdict, 'changes');
+  await Promise.all([closing, sending]);
+});
+
+test('an address that is none gets an answer', async () => {
+  const { server } = await start('address', 60);
+  try {
+    const status = await new Promise((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port: server.port, path: '//' }, (res) => resolve(res.resume().statusCode)).on('error', reject);
+    });
+    assert.equal(status, 400);
+  } finally {
+    await server.close();
   }
 });

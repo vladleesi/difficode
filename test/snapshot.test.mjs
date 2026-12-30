@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { collect } from '../src/git.mjs';
-import { changesSince, keepSnapshot, takeSnapshot } from '../src/snapshot.mjs';
+import { changesSince, earlierLines, keepSnapshot, takeSnapshot } from '../src/snapshot.mjs';
 
 let tmp;
 let repo;
@@ -108,4 +108,22 @@ test('a rebase that stopped halfway is noticed', async () => {
   assert.equal((await collect(other, { target: 'main...HEAD' })).rebasing, false);
   assert.throws(() => run('rebase', 'main'));
   assert.equal((await collect(other, { target: 'main...HEAD' })).rebasing, true);
+});
+
+test('a change that reads the same is still a change', async () => {
+  const latin = (byte) => Buffer.from([0x61, byte, 10]);
+  await put('latin.txt', latin(0xa3));
+  await put('last.txt', 'end\n');
+  await symlink('last.txt', path.join(repo, 'link'));
+  const first = await session();
+  await keepSnapshot(dir);
+  const hashOf = (p) => first.model.files.find((f) => f.path === p).hash;
+  assert.deepEqual(await earlierLines(dir, 'last.txt', hashOf('last.txt')), ['end']);
+  assert.equal(await earlierLines(dir, 'last.txt', 'another'), null, 'a copy of other code');
+  assert.equal(await earlierLines(dir, 'link', hashOf('link')), null, 'not copied');
+
+  await put('latin.txt', latin(0xa5));
+  await put('last.txt', 'end');
+  const { since } = await session();
+  assert.deepEqual([since.files['latin.txt'], since.files['last.txt'], since.files.link], ['whole', 'whole', 'same']);
 });

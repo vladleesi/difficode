@@ -55,14 +55,19 @@ export const test = base.extend({
 
     let child;
     let done;
+    let link;
+    const run = async (port) => {
+      child = spawn(process.execPath, [BIN, '--port', port, '--undo', undoSeconds, '--summary', 'Adds tax.', '--notes', notes], { cwd: repo });
+      const output = { stdout: '', stderr: '' };
+      child.stdout.setEncoding('utf8').on('data', (s) => (output.stdout += s));
+      child.stderr.setEncoding('utf8').on('data', (s) => (output.stderr += s));
+      done = new Promise((resolve) => child.on('close', (code) => resolve({ code, ...output })));
+      await expect.poll(() => output.stderr, { timeout: 15_000 }).toContain('/open/');
+      link = /http:\S+/.exec(output.stderr)[0];
+    };
     const open = async () => {
-      child = spawn(process.execPath, [BIN, '--port', '0', '--undo', undoSeconds, '--summary', 'Adds tax.', '--notes', notes], { cwd: repo });
-      const run = { stdout: '', stderr: '' };
-      child.stdout.setEncoding('utf8').on('data', (s) => (run.stdout += s));
-      child.stderr.setEncoding('utf8').on('data', (s) => (run.stderr += s));
-      done = new Promise((resolve) => child.on('close', (code) => resolve({ code, ...run })));
-      await expect.poll(() => run.stderr, { timeout: 15_000 }).toContain('/open/');
-      await page.goto(/http:\S+/.exec(run.stderr)[0]);
+      await run('0');
+      await page.goto(link);
       await expect(page.locator('.file')).toHaveCount(everyKind ? 6 : manyFiles ? 62 : 2);
       // A tab with a history cannot close itself, so the tests can look at it after sending.
       await page.evaluate(() => history.pushState(null, '', '/'));
@@ -76,10 +81,19 @@ export const test = base.extend({
       await open();
     };
 
+    /** The command ends and is started again on the same port. `meanwhile` happens while it is gone. Returns the new link. */
+    const restart = async (meanwhile) => {
+      child.kill();
+      await done;
+      await meanwhile();
+      await run(new URL(link).port);
+      return link;
+    };
+
     const expected = [];
     /** The agent keeps working while the review is open. */
     const edit = (change) => writeFile(path.join(repo, 'app.js'), lines(change));
-    await use({ get done() { return done; }, nextRound, edit, expectError: (pattern) => expected.push(pattern) });
+    await use({ get done() { return done; }, nextRound, restart, edit, expectError: (pattern) => expected.push(pattern) });
 
     // Taken before the server stops: a draft save still on its way would fail after that.
     const logged = errors.filter((text) => !expected.some((pattern) => pattern.test(text)));

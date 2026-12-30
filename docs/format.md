@@ -84,7 +84,9 @@ What an agent or a script can rely on: the review as JSON, the notes it can send
 | `side` | `new` (default), or `old` for a removed line |
 | `thread` | The `id` of the thread this answers. The other fields are then ignored |
 
-An entry that fits nowhere is not lost: it is shown as a general note, and difficode says so on stderr.
+A field with `null` counts as left out. An entry that fits nowhere is not lost: it is shown as a general note, or on the
+whole file when only its lines do not fit, and difficode says so on stderr. A `body` can have 20,000 characters, and the
+rest is cut.
 
 ## Cleaning up
 
