@@ -28,7 +28,7 @@ test('only what changed since the last review can be shown, and commented on', a
   const round = page.locator('.round');
   await expect(round).toContainText('1 of 2 files changed since.');
   await expect(file(page, 'app.js').locator('.stat')).toHaveText('+3−3');
-  await round.getByRole('button', { name: 'Since last review' }).click();
+  await round.getByRole('button', { name: 'Since last review' }).press('Enter');
   await expect(round.getByRole('button', { name: 'Since last review' })).toBeFocused();
   await expect(page.locator('.file:visible')).toHaveCount(1);
   await expect(page.locator('.leaf')).toHaveCount(1);
@@ -39,7 +39,7 @@ test('only what changed since the last review can be shown, and commented on', a
   await expect(file(page, 'app.js').locator('td.code.add')).toHaveText(['const tax = total * RATE;', 'const extra = 1;']);
   expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
 
-  await file(page, 'app.js').getByRole('button', { name: 'Show 27 unchanged lines' }).click();
+  await file(page, 'app.js').getByRole('button', { name: 'Show 27 unchanged lines' }).press('Enter');
   await expect(file(page, 'app.js').getByRole('button', { name: 'Comment on line 1', exact: true })).toBeFocused();
   await comment(page, 30, 'And this one?');
   await comment(page, 31, 'Better.');
