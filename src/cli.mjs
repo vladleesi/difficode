@@ -257,13 +257,15 @@ async function review(argv, values, positionals) {
   if (model.files.length === 0) {
     log(`nothing to review: no changes between ${model.compare.from} and ${model.compare.to}.`);
     if (!positionals.length && !values.staged && (await hasParent(process.cwd()))) {
-      log(`to look at the last commit, run \`${COMMAND} HEAD~1\`.`);
+      log(`to look at the last commit, run \`${COMMAND} HEAD~1${values.detach ? ' --detach' : ''}\`.`);
     }
     return EXIT.nothing;
   }
   const agent = await readAgentInput(values, model);
   const store = openStore(gitDir);
   await prepare(store);
+  const replaces = (await probe(await store.readJson('session.json'))) === 'open';
+  const sayReplaced = () => replaces && log('this replaces the review that was open. Its link no longer works.');
 
   if (values.detach) {
     const nonce = randomBytes(6).toString('hex');
@@ -277,6 +279,7 @@ async function review(argv, values, positionals) {
       const session = await store.readJson('session.json');
       if (session?.nonce === nonce) {
         log(describe(model));
+        sayReplaced();
         await describeRound(store, model, agent, readNewSide);
         process.stdout.write(`${session.url}\n`);
         log(`give this link to the reviewer, then run \`${COMMAND} wait\` for the review.`);
@@ -315,6 +318,7 @@ async function review(argv, values, positionals) {
 
   if (!values.child) {
     log(describe(model));
+    sayReplaced();
     await describeRound(store, model, agent, readNewSide);
     log(`review at ${server.url}`);
     log('waiting for the review. Ctrl+C cancels.');
@@ -394,7 +398,8 @@ async function clean() {
   // Asked first, because deleting tries again for a long time.
   const ask = access(store.dir, constants.W_OK).catch((err) => err.code !== 'ENOENT' && Promise.reject(err));
   const deleted = await allowed(ask.then(() => store.clear(keep)), `delete files in ${store.dir}`);
-  log(deleted ? `deleted the stored review and file copies in ${store.dir}.` : 'nothing to delete.');
+  if (deleted) log(`deleted the stored review and file copies in ${store.dir}.`);
+  else if (!keep.length) log('nothing to delete.');
   if (deleted) log('your own files are untouched. The next review shows its whole change, not only what is new.');
   if (keep.length) log('kept draft.json: it has open threads or an unsent review. They come back in the next review.');
   return EXIT.ok;

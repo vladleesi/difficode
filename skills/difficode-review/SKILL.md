@@ -23,26 +23,30 @@ this, ask the user for permission to run difficode outside of it. Do not work ar
 1. Open the review and keep the link it prints:
 
    ```sh
-   difficode --detach --summary "What changed and why, in a few sentences."
+   difficode --detach --summary @/path/to/summary.md
    ```
+
+   The file says what changed and why, in a few sentences. Keep it outside the repository. A short text can go in the
+   command itself, but without backticks or `$`, which the shell would run.
 
    This shows the uncommitted changes, new files included. To review something else, name it: `difficode main --detach`
    for everything since `main`, `difficode main...HEAD --detach` for only what this branch added, or `--staged`.
-   Exit code 1 means that there is nothing to review.
+   Exit code 1 means that there is nothing to review. `difficode stop` cancels a review you opened by mistake.
 
 2. Start `difficode wait` in the background, and end your message with a short report and the link. If you cannot run
-   commands in the background, send the link in a message before you wait. If your commands have a time limit, stay
-   below it with `--timeout <seconds>`.
+   commands in the background, send the link in a message before you wait. `difficode wait` gives up after 540 seconds.
+   If your commands have a shorter limit, set a lower one with `--timeout <seconds>`.
 
 3. Look at the exit code of `difficode wait`:
    - `0`: the review is printed. Go on with step 4.
    - `3`: no review yet. Run it again.
-   - `4`: the session ended without a review. Ask the user before you open another.
+   - `4`: there is no session, or it ended without a review. Ask the user before you open another.
 
 4. Act on the verdict at the top of the review:
-   - **approved**: go on. An approval accepts the code. It is not a request to commit, push or publish.
-   - **changes requested**: fix every open thread, then open the next review.
-   - **comments only**: answer the questions before you change code.
+   - **approved**: go on, also with open threads. Answer those in your message, not in another review. An approval
+     accepts the code. It is not a request to commit, push or publish.
+   - **changes requested**: fix every open thread, then open the next review with your answers in `--notes`.
+   - **comments only**: change no code yet. Open the next review with your answers in `--notes`.
 
 5. If you change anything after a review, open another one before the commit. The user can then look at only what is new.
 
@@ -59,6 +63,9 @@ Ask about single lines, or answer open threads, with a JSON file outside the rep
   { "thread": "t1", "body": "Done, the rate is now a constant." }
 ]
 ```
+
+`line` is the number in the new file. For a removed line, add `"side": "old"` and use its old number. A note without a
+reply does not come back, so ask again if you still need the answer.
 
 `thread` is the id printed with the thread in the last review. Answer every open thread: say what you did, or why not.
 Never put secrets in a note or a summary.

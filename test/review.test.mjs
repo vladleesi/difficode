@@ -75,7 +75,7 @@ test('formatMarkdown gives the agent verdict, coverage and threads with their co
   assert.match(md, /````diff\n-old\(\)\n\+val s = "```"\n````/, 'the fence outgrows backticks in the code');
   assert.match(md, /- \*\*Reviewer:\*\* First\n  second line/);
   assert.match(md, /## Resolved threads \(1\)/);
-  assert.match(md, /1 agent note got no reply\./);
+  assert.match(md, /1 of your notes got no reply and will not come back\./);
   assert.ok(md.endsWith('\n') && !md.endsWith('\n\n'));
 });
 
@@ -118,14 +118,18 @@ test('the review tells the agent how to answer, and that an approval is not bloc
     return formatMarkdown(buildResult(review, model));
   };
   assert.match(markdown('changes'), /Thread `t1`\n[^]*## Next round\n\nOpen threads come back/);
-  assert.match(markdown('approve'), /## Next round\n\nThe open threads do not block the approval\.\n\nOpen threads come back/);
+  const approved = markdown('approve');
+  assert.match(approved, /## Until the commit\n\nThe open threads do not block the approval and need no review of their own\. Answer them in your message\./);
+  assert.doesNotMatch(approved, /## Next round|open the next review/, 'an approval is no request for another review');
   assert.doesNotMatch(markdown('comment', { resolved: true }), /Next round|Thread `/);
 });
 
-test('only an approval with nothing open tells the agent to clean up', () => {
+test('every approval tells the agent when to clean up, and nothing else does', () => {
   const markdown = (verdict, resolved) => formatMarkdown(buildResult(normalizeReview({ verdict, threads: [thread('t1', { resolved })] }, model), model));
   assert.match(markdown('approve', true), /## Until the commit\n\nIf you change anything before the commit, open another review\.[^]*Once the work is committed, and not before, run `difficode clean`/);
-  for (const [verdict, resolved] of [['approve', false], ['changes', true], ['comment', true]]) {
+  assert.doesNotMatch(markdown('approve', true), /open threads/i);
+  assert.match(markdown('approve', false), /Once the work is committed, and not before, run `difficode clean`[^]*Open threads are kept\./);
+  for (const [verdict, resolved] of [['changes', false], ['changes', true], ['comment', false], ['comment', true]]) {
     assert.doesNotMatch(markdown(verdict, resolved), /difficode clean/, `${verdict}, resolved: ${resolved}`);
   }
 });

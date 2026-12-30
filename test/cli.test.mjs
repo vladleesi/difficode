@@ -150,7 +150,7 @@ test('--detach returns the link, wait prints the review, with the agent input sh
     const { code, stdout } = await waiting.done;
     assert.equal(code, 0);
     assert.match(stdout, /Why capitals\?/);
-    assert.match(stdout, /1 agent note got no reply\./);
+    assert.match(stdout, /1 of your notes got no reply/);
   } finally {
     await cli(repo, 'stop');
   }
@@ -194,11 +194,16 @@ test('stop ends a session, and a new session replaces the one before', async () 
   const ping = (link) => fetch(`${new URL(link).origin}/api/ping`).then((r) => r.json(), () => null);
   try {
     const first = (await cli(repo, '--detach', '--port', '0')).stdout.trim();
-    const second = (await cli(repo, '--detach', '--port', '0')).stdout.trim();
+    const replacing = await cli(repo, '--detach', '--port', '0');
+    const second = replacing.stdout.trim();
     assert.equal(await ping(first), null, 'the earlier session is gone');
+    assert.match(replacing.stderr, /this replaces the review that was open\. Its link no longer works\./);
     assert.equal((await ping(second)).app, 'difficode');
     assert.equal((await cli(repo, 'stop')).code, 0);
     assert.equal(await ping(second), null);
+    const fresh = await cli(repo, '--detach', '--port', '0');
+    assert.doesNotMatch(fresh.stderr, /replaces/, 'nothing was open any more');
+    assert.equal((await cli(repo, 'stop')).code, 0);
     assert.equal((await cli(repo, 'wait')).code, 4);
   } finally {
     await cli(repo, 'stop');
@@ -222,6 +227,9 @@ test('clean waits for an open review, keeps open threads, and otherwise deletes 
     assert.match(partly.stderr, /deleted the stored review[^]*kept draft\.json/);
     assert.deepEqual(await readdir(stored), ['draft.json'], 'no copy of the code is left');
     assert.equal((await cli(repo, 'wait')).code, 4);
+    const twice = await cli(repo, 'clean');
+    assert.match(twice.stderr, /kept draft\.json/);
+    assert.doesNotMatch(twice.stderr, /nothing to delete/);
 
     const data = await reviewAt(await detach(), { verdict: 'approve', summary: '', threads: [] });
     assert.deepEqual(data.draft.threads.map((t) => t.id), ['t1'], 'the open thread came back');
@@ -392,6 +400,7 @@ test('without uncommitted changes, the last commit is offered when there is one 
   const run = await cli(repo);
   assert.equal(run.code, 1);
   assert.match(run.stderr, /to look at the last commit, run `difficode HEAD~1`/);
+  assert.match((await cli(repo, '--detach')).stderr, /run `difficode HEAD~1 --detach`/, 'an agent must not end up waiting in the foreground');
   assert.doesNotMatch((await cli(repo, '--staged')).stderr, /HEAD~1/);
 });
 

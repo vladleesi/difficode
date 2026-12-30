@@ -15,6 +15,9 @@ until the next major version.
   [guides](docs/agents.md) for Claude Code, Codex and OpenCode.
 - When a sandbox stops difficode, as the one of Codex does, it says what is missing and how to allow it, instead of
   printing a stack trace.
+- After an approval with open threads, the review no longer asks the agent for another round. It says when to run
+  `difficode clean`, as after every approval, and that notes without a reply do not come back.
+- When a new review replaces one that is still open, difficode says that the old link no longer works.
 - [The review page can be tried](https://vladleesi.dev/difficode/demo/) on the website with a sample change.
 - An open review page no longer gets in the way of your agent's `git add` or `git commit`. Its check for new code could
   hold git's lock for a moment, and the command then failed with `index.lock: File exists`.

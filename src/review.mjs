@@ -234,36 +234,42 @@ export function formatMarkdown(result, command = 'difficode') {
     out.push(`## Open threads (${open.length})`, '');
     open.forEach((t, i) => out.push(...threadBlock(t, i + 1)));
   }
+  if (result.unansweredAgentNotes > 0) {
+    const count = result.unansweredAgentNotes;
+    out.push(`${count === 1 ? '1 of your notes' : `${count} of your notes`} got no reply and will not come back. Ask again if you still need an answer.`, '');
+  }
   if (resolved.length) {
     out.push(`## Resolved threads (${resolved.length})`, '', 'The reviewer marked these as settled. No action needed.', '');
     resolved.forEach((t, i) => out.push(...threadBlock(t, i + 1)));
   }
   if (!open.length && !resolved.length && !result.summary) out.push('No comments.', '');
-  if (result.unansweredAgentNotes > 0) {
-    const count = result.unansweredAgentNotes;
-    out.push(`${count} agent ${count === 1 ? 'note' : 'notes'} got no reply.`, '');
-  }
-  if (open.length) {
-    out.push('## Next round', '');
-    if (result.verdict === 'approve') out.push('The open threads do not block the approval.', '');
-    out.push(
-      'Open threads come back to the reviewer. Answer each one with what you did, or why not: write',
-      '`[{ "thread": "<id>", "body": "<answer>" }]` to a JSON file outside the repository and open the next review',
-      'with `--notes <file>`.',
-      '',
-    );
-  } else if (result.verdict === 'approve') {
+  if (result.verdict === 'approve') {
     // Commits end a review of uncommitted changes. A review of a branch goes on until the merge.
     const { from, to } = result.compare;
     const uncommitted = ['HEAD', 'empty tree'].includes(from) && ['working tree', 'staged changes'].includes(to);
     const [end, done] = uncommitted ? ['commit', 'committed'] : ['merge', 'merged'];
+    out.push(`## Until the ${end}`, '');
+    if (open.length) {
+      out.push(
+        'The open threads do not block the approval and need no review of their own. Answer them in your message. They',
+        'come back in the next review.',
+        '',
+      );
+    }
     out.push(
-      `## Until the ${end}`,
-      '',
       `If you change anything before the ${end}, open another review. The reviewer can then look at the new changes only.`,
       '',
       `Once the work is ${done}, and not before, run \`${command} clean\`. It deletes the stored review and difficode's`,
-      'copies of the reviewed files, never the files of the project.',
+      `copies of the reviewed files, never the files of the project.${open.length ? ' Open threads are kept.' : ''}`,
+      '',
+    );
+  } else if (open.length) {
+    out.push(
+      '## Next round',
+      '',
+      'Open threads come back to the reviewer. Answer each one with what you did, or why not: write',
+      '`[{ "thread": "<id>", "body": "<answer>" }]` to a JSON file outside the repository and open the next review',
+      'with `--notes <file>`.',
       '',
     );
   }
