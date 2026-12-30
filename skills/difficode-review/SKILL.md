@@ -1,0 +1,64 @@
+---
+name: difficode-review
+description: Ask the user to review your code changes in their browser with difficode, then act on their line comments. Use it when the user wants to read or comment on a change themselves, names difficode, or has told you to get their review before a commit. Do not use it when the user asks you to review code.
+license: MIT
+compatibility: Needs git, Node 20.12 or newer, and a browser on the same computer.
+---
+
+# Get the user's review with difficode
+
+difficode shows a git change as a diff in the user's browser. The user comments on lines and submits, and the review is
+printed for you as Markdown.
+
+## The command
+
+Run `difficode --version`. If the command is missing, write `npx -y difficode@1` instead of `difficode` in every command
+below. Do not install it globally unless the user asks.
+
+difficode writes to the git directory and opens a port on 127.0.0.1. If your commands run in a sandbox that forbids
+this, ask the user for permission to run difficode outside of it. Do not work around the sandbox.
+
+## Steps
+
+1. Open the review and keep the link it prints:
+
+   ```sh
+   difficode --detach --summary "What changed and why, in a few sentences."
+   ```
+
+   This shows the uncommitted changes, new files included. To review something else, name it: `difficode main --detach`
+   for everything since `main`, `difficode main...HEAD --detach` for only what this branch added, or `--staged`.
+   Exit code 1 means that there is nothing to review.
+
+2. Start `difficode wait` in the background, and end your message with a short report and the link. If you cannot run
+   commands in the background, send the link in a message before you wait. If your commands have a time limit, stay
+   below it with `--timeout <seconds>`.
+
+3. Look at the exit code of `difficode wait`:
+   - `0`: the review is printed. Go on with step 4.
+   - `3`: no review yet. Run it again.
+   - `4`: the session ended without a review. Ask the user before you open another.
+
+4. Act on the verdict at the top of the review:
+   - **approved**: go on. An approval accepts the code. It is not a request to commit, push or publish.
+   - **changes requested**: fix every open thread, then open the next review.
+   - **comments only**: answer the questions before you change code.
+
+5. If you change anything after a review, open another one before the commit. The user can then look at only what is new.
+
+6. Run `difficode clean` only after the approved change is committed, or merged if the user reviewed a whole branch. It
+   deletes difficode's own copies, never files of the project.
+
+## Notes and answers
+
+Ask about single lines, or answer open threads, with a JSON file outside the repository and `--notes <file>`:
+
+```json
+[
+  { "path": "src/app.js", "line": 31, "body": "Is 20% right for every country?" },
+  { "thread": "t1", "body": "Done, the rate is now a constant." }
+]
+```
+
+`thread` is the id printed with the thread in the last review. Answer every open thread: say what you did, or why not.
+Never put secrets in a note or a summary.

@@ -7,12 +7,22 @@
 **Your agent changed eight files. Read them like a pull request, before there is one.**
 
 difficode opens the change in your browser. Comment on the lines, press send, and your agent
-gets the review in its terminal and starts fixing. See it on
-[vladleesi.dev/difficode](https://vladleesi.dev/difficode/).
+gets the review in its terminal and starts fixing. It works with Claude Code, Codex, OpenCode and any other
+agent that can run a command.
+
+**[Try it in your browser](https://vladleesi.dev/difficode/demo/)** with a sample change, without installing anything.
 
 ![In a terminal, Claude Code reports what it changed and gives a link. The change is reviewed in the browser and sent. Back in the terminal, Claude reads the review and fixes both threads.](docs/review.webp)
 
-## Install
+## Start
+
+Run this in a repository with changes, and open the link it prints:
+
+```sh
+npx difficode
+```
+
+To keep it, and to let your agent use it, install it:
 
 ```sh
 npm install -g difficode
@@ -22,8 +32,6 @@ You need [Node](https://nodejs.org) 20.12 or newer and git. Works on macOS, Linu
 in Chrome, Edge, Firefox and Safari.
 
 ## Review something
-
-Run it in any repository and open the link:
 
 ```sh
 difficode                # uncommitted changes, new files included
@@ -47,7 +55,13 @@ Press `?` for the keyboard shortcuts. There is a dark theme too.
 
 ## Teach your agent
 
-Paste this into `AGENTS.md` or `CLAUDE.md`:
+Install the skill, and ask for a review whenever you want one:
+
+```sh
+npx skills add vladleesi/difficode
+```
+
+Or have your agent ask you after every change. Paste this into `AGENTS.md` or `CLAUDE.md`:
 
 ```md
 When a change is ready for review, run `difficode --detach`, then start `difficode wait` in the
@@ -61,7 +75,8 @@ I reviewed a whole branch.
 ```
 
 Using [agent-guidelines](https://github.com/vladleesi/agent-guidelines) 4.14.1 or newer? It is
-already in there.
+already in there. Codex needs one more line, because its sandbox stops difficode:
+[set up your agent](docs/agents.md).
 
 The review comes back as Markdown, with the code next to every comment, or as JSON with
 `--format json`. Your agent can explain itself too: `--summary` adds a text above the diff and
@@ -78,21 +93,11 @@ The copies let your next review show only what is new, so they stay until the wo
 merged if you review a whole branch. Your agent then runs `difficode clean`, or you do. Threads you
 left open are kept. After it, the next review shows its whole change again.
 
-## Work on difficode
+## More
 
-```sh
-npm test                                             # no install needed
-npm run coverage                                     # the same with limits, on Node 24
-npm ci && npx playwright install && npm run test:browser
-npm run site                                         # the landing page on port 8000
-scripts/sample-repo.sh /tmp/sample && (cd /tmp/sample && difficode)
-```
-
-To release, open a pull request from a branch named after the full
-[semantic version](https://semver.org), such as `release-0.2.0`. Raise the version there with
-`npm version --no-git-tag-version` and add its notes to [CHANGELOG.md](CHANGELOG.md). Once it is
-merged and the checks pass on `main`, CI publishes it to
-[npm](https://www.npmjs.com/package/difficode), the tag, the release and the
-[landing page](https://vladleesi.dev/difficode/).
+- [Set up Claude Code, Codex, OpenCode or another agent](docs/agents.md)
+- [The formats for agents and scripts](docs/format.md)
+- [difficode compared with difit, Crit and Diffle](docs/compare.md)
+- [Work on difficode](CONTRIBUTING.md) and [report a security problem](SECURITY.md)
 
 [MIT](LICENSE). Google Sans Flex and JetBrains Mono are under the [SIL Open Font License](ui/fonts).

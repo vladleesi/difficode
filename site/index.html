@@ -126,10 +126,10 @@
             <h1>Review your coding agent's changes in the browser.</h1>
             <p class="lead">Run <code>difficode</code> in the repository and open the link it prints. Comment on lines, submit, and the review is printed in the agent's terminal.</p>
             <div class="command">
-              <code id="install-command">npm install -g difficode</code>
-              <button type="button" class="copy" data-copy="install-command" aria-label="Copy the install command">Copy</button>
+              <code id="install-command">npx difficode</code>
+              <button type="button" class="copy" data-copy="install-command" aria-label="Copy the command">Copy</button>
             </div>
-            <p class="note">Needs Node 20.12 or newer and git.</p>
+            <p class="note">Needs Node 20.12 or newer and git, or <a href="demo/">try it here</a>.</p>
           </div>
           <div class="player">
             <!-- It starts on the review page, like the poster, and plays from the terminal in every later round.
@@ -221,8 +221,8 @@
       <section class="agent" id="agent" aria-labelledby="agent-title">
         <div class="wrap">
           <div class="agent-head">
-            <h2 id="agent-title">Set up your agent with one paste</h2>
-            <p>Any agent that reads <code>AGENTS.md</code> or <code>CLAUDE.md</code> can ask you for a review. With <a class="whole" href="https://github.com/vladleesi/agent-guidelines">agent-guidelines</a> 4.14.1 or newer it already does.</p>
+            <h2 id="agent-title">Set up your agent once</h2>
+            <p>Install the skill with <code>npx skills add vladleesi/difficode</code>, or paste the text below to be asked after every change. There are <a href="https://github.com/vladleesi/difficode/blob/main/docs/agents.md">guides for Claude Code, Codex and OpenCode</a>. With <a class="whole" href="https://github.com/vladleesi/agent-guidelines">agent-guidelines</a> 4.14.1 or newer it already does.</p>
           </div>
           <div class="papers">
             <div class="paper">
@@ -252,7 +252,7 @@
           <div class="answers">
             <div>
               <h3>Which coding agents does it work with?</h3>
-              <p>Any agent that can run a command in your terminal, such as Claude Code or Codex. difficode is a plain command that prints the review as Markdown, or as JSON with <code class="whole">--format json</code>.</p>
+              <p>Any agent that can run a command in your terminal, such as Claude Code, Codex or OpenCode. difficode is a plain command that prints the review as Markdown, or as JSON with <code class="whole">--format json</code>.</p>
             </div>
             <div>
               <h3>How is it different from a pull request?</h3>
@@ -267,8 +267,8 @@
               <p>Yes. Run <code>difficode</code> in any git repository to read your own changes before you commit them. The review is printed in your terminal.</p>
             </div>
             <div>
-              <h3>What does it cost?</h3>
-              <p>Nothing. difficode is open source under the MIT license.</p>
+              <h3>How does it compare with other tools?</h3>
+              <p>It is free, open source and does one thing: it reviews local changes in rounds. <a href="https://github.com/vladleesi/difficode/blob/main/docs/compare.md">The comparison</a> with difit, Crit and Diffle also says when to pick one of them.</p>
             </div>
             <div>
               <h3>How do I update it?</h3>

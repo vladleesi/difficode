@@ -1,0 +1,32 @@
+name: Something is wrong
+description: difficode fails, shows a change wrongly, or loses a comment.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Name the command you ran. A small diff that shows the problem helps most. Remove private code first.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: What difficode printed
+      description: For a review started with --detach, also look at .git/difficode/server.log. Leave out the link.
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: From `difficode --version`, `node --version` and `git --version`.
+      placeholder: difficode 1.0.1, Node 24.1.0, git 2.50.0
+    validations:
+      required: true
+  - type: input
+    id: place
+    attributes:
+      label: System, browser and agent
+      placeholder: macOS 26, Firefox 140, Codex
+    validations:
+      required: true

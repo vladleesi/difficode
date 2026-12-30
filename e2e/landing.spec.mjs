@@ -17,15 +17,15 @@ const test = base.extend({
 const video = (page) => page.locator('.player video');
 const time = (page) => video(page).evaluate((v) => v.currentTime);
 
-test('the install command is shown and can be copied', async ({ page, site, browserName }) => {
+test('the command is shown and can be copied', async ({ page, site, browserName }) => {
   const copy = page.locator('.hero .copy');
   await page.goto(site);
-  await expect(page.locator('#install-command')).toHaveText('npm install -g difficode');
+  await expect(page.locator('#install-command')).toHaveText('npx difficode');
   if (browserName === 'chromium') await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await copy.click();
   await expect(copy).toHaveText(/Copied|Selected/);
   if (browserName === 'chromium') {
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('npm install -g difficode');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('npx difficode');
   }
   await expect(copy).toHaveText('Copy');
 });
@@ -100,7 +100,7 @@ test('links in the page scroll smoothly, or jump with reduced motion', async ({ 
 test('the header stays in place and its links lead to their parts', async ({ page, site }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(site);
-  for (const [link, title] of [['Features', 'Reads like a pull request'], ['Agent setup', 'Set up your agent with one paste'], ['Install', 'Install difficode and read the next change']]) {
+  for (const [link, title] of [['Features', 'Reads like a pull request'], ['Agent setup', 'Set up your agent once'], ['Install', 'Install difficode and read the next change']]) {
     await page.getByRole('banner').getByRole('link', { name: link }).click();
     await expect(page.getByRole('heading', { name: title })).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole('banner')).toBeInViewport({ ratio: 1 });
