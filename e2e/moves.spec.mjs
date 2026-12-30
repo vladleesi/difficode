@@ -91,3 +91,25 @@ test('the recording takes the same space before and after the script has run', a
     server.close();
   }
 });
+
+test('code in the introduction does not make its line taller, whichever typeface it gets', async ({ page }) => {
+  const server = await serveSite();
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route(/\.woff2$/, (route) => route.abort());
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    for (const mono of ['monospace', 'serif', 'Courier New', 'Verdana']) {
+      const extra = await page.evaluate((name) => {
+        document.documentElement.style.setProperty('--mono', name);
+        const lead = document.querySelector('.lead');
+        const line = parseFloat(getComputedStyle(lead).lineHeight);
+        const { height } = lead.getBoundingClientRect();
+        return Math.abs(height - Math.round(height / line) * line);
+      }, mono);
+      expect(extra, mono).toBeLessThan(0.1);
+    }
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});

@@ -78,6 +78,7 @@ new mode 100755
   assert.equal(byPath['dir/new name.txt'].status, 'renamed');
   assert.equal(byPath['dir/new name.txt'].oldPath, 'old name.txt');
   assert.equal(byPath['logo.png'].binary, true);
+  assert.ok(byPath['logo.png'].blob, 'a binary file is known by its content');
   assert.equal(byPath['run.sh'].mode, '100644 → 100755');
 });
 

@@ -67,12 +67,13 @@ test('open threads come back with the answers until they are resolved, also afte
   await expect(page.locator('.thread'), 'the resolved one is gone').toHaveCount(1);
   await kept.getByRole('button', { name: 'Resolve' }).click();
   await expect(round).toContainText('Every thread is resolved.');
-  await expect(round.getByRole('button')).toHaveCount(0);
+  await expect(round.getByRole('button', { name: 'Go to the first open thread' })).toHaveCount(0);
   await send(page);
 
   await review.nextRound({ 30: 'const total = 2;' }, []);
   await expect(page.locator('.thread')).toHaveCount(0);
-  await expect(round).toHaveCount(0);
+  await expect(round).toContainText('changed since.');
+  await expect(round).not.toContainText('thread');
 });
 
 test('a thread in a file that was already viewed is not hidden', async ({ page, review }) => {

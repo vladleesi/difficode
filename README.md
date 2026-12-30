@@ -36,7 +36,9 @@ difficode --staged       # staged changes
 - **Answer** the notes your agent left on its own code.
 - **Tick Viewed** as you go. Files that don't change stay ticked in the next round.
 - **Look again** after the fixes. Threads you left open come back with your agent's answers,
-  next to the code they were about.
+  and "Since last review" shows only what is new.
+- **Keep reading** while your agent works. The page says when the code has changed, and loads it
+  when you ask.
 - **Changed your mind?** You have 10 seconds to undo after you submit, or send it
   right away and close the tab.
 
@@ -60,14 +62,14 @@ already in there.
 
 The review comes back as Markdown, with the code next to every comment, or as JSON with
 `--format json`. Your agent can explain itself too: `--summary` adds a text above the diff and
-`--notes` puts questions on single lines or answers
-your open threads. `difficode --help` has the rest.
+`--notes` puts questions on single lines or answers your open threads. `difficode --help` has the
+rest.
 
 ## It stays on your machine
 
-The server listens on 127.0.0.1 only, and each link works for one session. Drafts and the last
-review live in `.git/difficode/`. difficode never touches your files, index or history, and has
-no dependencies to audit.
+The server listens on 127.0.0.1 only, and each link works for one session. Drafts, the last review
+and a copy of the reviewed files live in `.git/difficode/`. difficode never touches your files,
+index or history, and has no dependencies to audit.
 
 ## Work on difficode
 

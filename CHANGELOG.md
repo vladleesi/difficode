@@ -2,6 +2,15 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.4.0
+
+- "Since last review" shows only what changed after your last review, compared with the code you saw then. Files with
+  an open thread stay in sight. The `r` key switches.
+- When the code changes while you review it, a notice says which files, without moving the page. "Load new code" brings
+  it in. Your comments follow their lines, and files that did not change stay viewed.
+- For this, difficode keeps a copy of the reviewed files in `.git/difficode/` until the next review is sent.
+- The landing page keeps its layout when its typeface arrives late, also on Windows.
+
 ## 0.3.0
 
 - Open threads come back in the next review. Each one follows its code when lines move. When that code is gone, the

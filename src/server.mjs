@@ -6,6 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { buildResult, formatMarkdown, normalizeReview } from './review.mjs';
 import { openThreads, reconcileDraft } from './rounds.mjs';
+import { changesSince, keepSnapshot, takeSnapshot } from './snapshot.mjs';
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -39,6 +40,9 @@ function sameSecret(a, b) {
  * @param {object} options
  * @param {object} options.model the diff model from `collect`
  * @param {(path: string) => Promise<string[] | null>} options.readNewSide
+ * @param {boolean} [options.rebasing] the review was opened in the middle of a rebase
+ * @param {() => Promise<{ model, readNewSide, rebasing }>} [options.recollect] reads the same change again, as it is by then
+ * @param {number} [options.context] unchanged lines around each change
  * @param {{ summary: string, threads: object[], replies?: object[] }} options.agent
  * @param {object} options.store session store
  * @param {string} options.uiDir directory with the page's files
@@ -46,7 +50,7 @@ function sameSecret(a, b) {
  * @param {number} options.undoSeconds how long a submitted review can be taken back
  * @returns {Promise<{ id, port, url, sent: Promise<{result, markdown}>, closed: Promise<void>, close(): void }>}
  */
-export async function startServer({ model, readNewSide, agent, store, uiDir, port, undoSeconds }) {
+export async function startServer({ model, readNewSide, rebasing = false, recollect, context, agent, store, uiDir, port, undoSeconds }) {
   const token = randomBytes(16).toString('hex');
   const cookieSecret = randomBytes(24).toString('hex');
   const id = randomBytes(4).toString('hex');
@@ -73,9 +77,16 @@ export async function startServer({ model, readNewSide, agent, store, uiDir, por
   const closed = new Promise((resolve) => (resolveClosed = resolve));
 
   // The page's state as last saved. A reload within this session must get it back as well.
-  const { review: restored, parked } = await reconcileDraft(await store.readJson('draft.json'), model, agent, readNewSide);
-  let draft = restored;
-  const hashes = Object.fromEntries(model.files.map((f) => [f.path, f.hash]));
+  let { review: draft, parked } = await reconcileDraft(await store.readJson('draft.json'), model, agent, readNewSide);
+  const hashesOf = ({ files }) => Object.fromEntries(files.map((f) => [f.path, f.hash]));
+  let hashes = hashesOf(model);
+
+  // Runs next to the start, so the link does not wait for it. Without a copy only the comparison is missing.
+  const compare = () =>
+    takeSnapshot(store.dir, model, readNewSide)
+      .then(() => changesSince(store.dir, model, context))
+      .catch(() => null);
+  let since = compare();
   const saveDraft = async (review) => {
     await store.write('draft.json', { hashes, branch: model.branch, parked, ...review, savedAt: new Date().toISOString() });
     draft = review;
@@ -109,6 +120,8 @@ export async function startServer({ model, readNewSide, agent, store, uiDir, por
       lastError = `The review could not be saved to ${store.dir}: ${err.message}`;
       return;
     }
+    await since;
+    await keepSnapshot(store.dir).catch(() => {});
     phase = 'sent';
     resolveSent({ result: pending.result, markdown: pending.markdown });
     // Stay up briefly so the page can confirm delivery, then end the session.
@@ -160,6 +173,31 @@ export async function startServer({ model, readNewSide, agent, store, uiDir, por
     res.end(json ? JSON.stringify(body) : body);
   }
 
+  /** Which files are different from what the page shows. During a rebase that began after the start, none are. */
+  async function changedFiles() {
+    const fresh = await recollect?.().catch(() => null);
+    if (!fresh || (fresh.rebasing && !rebasing)) return { files: [], empty: false };
+    const current = hashesOf(fresh.model);
+    const paths = [...new Set([...Object.keys(hashes), ...Object.keys(current)])];
+    return { files: paths.filter((p) => hashes[p] !== current[p]).sort(), empty: fresh.model.files.length === 0 };
+  }
+
+  /** Serves the change as it is now. Comments follow their code, and changed files are no longer viewed. */
+  async function refresh() {
+    const fresh = await recollect();
+    if (fresh.rebasing && !rebasing) throw new HttpError(409, 'A rebase is in progress. Try again when it is done.');
+    if (fresh.model.files.length === 0) throw new HttpError(409, 'Nothing is left to review: the change is gone.');
+    const saved = { hashes, branch: model.branch, parked, ...draft };
+    const next = await reconcileDraft(saved, fresh.model, { threads: [] }, fresh.readNewSide);
+    await since; // two copies at once would mix
+    if (phase !== 'open') throw new HttpError(409, 'The review is already submitted.');
+    ({ model, readNewSide, rebasing = false } = fresh);
+    ({ parked } = next);
+    hashes = hashesOf(model);
+    since = compare();
+    await saveDraft(next.review);
+  }
+
   async function api(req, res, url) {
     const route = `${req.method} ${url.pathname}`;
     switch (route) {
@@ -169,12 +207,21 @@ export async function startServer({ model, readNewSide, agent, store, uiDir, por
           undoSeconds,
           model,
           agentSummary: agent.summary,
+          since: await since,
           draft,
           ...status(),
         });
       case 'GET /api/state': {
         send(res, 200, status());
         return endSoonIfSent();
+      }
+      case 'GET /api/changed':
+        return send(res, 200, await changedFiles());
+      case 'POST /api/refresh': {
+        await readBody(req);
+        if (phase !== 'open' || !recollect) throw new HttpError(409, 'The review is already submitted.');
+        await refresh();
+        return send(res, 200, { ok: true });
       }
       case 'GET /api/file': {
         const lines = await readNewSide(url.searchParams.get('path') || '');

@@ -72,7 +72,9 @@ export const test = base.extend({
     };
 
     const expected = [];
-    await use({ get done() { return done; }, nextRound, expectError: (pattern) => expected.push(pattern) });
+    /** The agent keeps working while the review is open. */
+    const edit = (change) => writeFile(path.join(repo, 'app.js'), lines(change));
+    await use({ get done() { return done; }, nextRound, edit, expectError: (pattern) => expected.push(pattern) });
 
     // Taken before the server stops: a draft save still on its way would fail after that.
     const logged = errors.filter((text) => !expected.some((pattern) => pattern.test(text)));
