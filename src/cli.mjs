@@ -3,11 +3,11 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, openSync } from 'node:fs';
-import { mkdir, readFile } from 'node:fs/promises';
+import { access, appendFile, constants, mkdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { collect, findGitDir, GitError } from './git.mjs';
+import { collect, findGitDir, GitError, hasParent } from './git.mjs';
 import { threadsFromNotes } from './review.mjs';
 import { hasOpenWork, isAnswered, isCarried, reconcileDraft } from './rounds.mjs';
 import { startServer } from './server.mjs';
@@ -16,6 +16,10 @@ import { openStore } from './store.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ENTRY = path.join(HERE, '..', 'bin', 'difficode.mjs');
 const UI_DIR = path.join(HERE, '..', 'ui');
+
+/** How the user can run this command again. npx keeps its packages in a folder of this name and off the PATH. */
+const COMMAND = HERE.split(path.sep).includes('_npx') ? 'npx difficode' : 'difficode';
+const GUIDE = 'https://github.com/vladleesi/difficode/blob/main/docs/agents.md#sandboxes';
 
 export const EXIT = { ok: 0, nothing: 1, usage: 2, pending: 3, noSession: 4, internal: 70, interrupted: 130 };
 
@@ -77,6 +81,25 @@ const OPTIONS = {
 
 class UsageError extends Error {}
 
+/** The system refused something difficode cannot work without. Agents often run commands in a sandbox that does this. */
+class DeniedError extends Error {}
+const DENIED = new Set(['EPERM', 'EACCES', 'EROFS']);
+
+async function allowed(work, what) {
+  try {
+    return await work;
+  } catch (err) {
+    if (!DENIED.has(err.code)) throw err;
+    throw new DeniedError(`not allowed to ${what} (${err.code}).`, { cause: err });
+  }
+}
+
+/** Makes the folder of the store and writes to it, because in a sandbox it can exist and still be read-only. */
+async function prepare(store) {
+  const log = store.path('server.log');
+  await allowed(mkdir(store.dir, { recursive: true }).then(() => appendFile(log, '')), `write to ${store.dir}`);
+}
+
 function number(value, name, { min, max }) {
   const n = Number(value);
   if (!Number.isFinite(n) || n < min || n > max) {
@@ -99,7 +122,7 @@ function alive(pid) {
 
 /**
  * Asks a stored session whether it is still there. After a restart its pid can belong to another program, so only
- * its own answer counts. 'unknown' is a session too busy to answer in time.
+ * its own answer counts. 'unknown' is a session too busy to answer in time, or one a sandbox keeps us from asking.
  */
 async function probe(session) {
   if (session?.state !== 'open' || !alive(session.pid)) return 'gone';
@@ -108,7 +131,7 @@ async function probe(session) {
     const ping = await res.json();
     return ping.app === 'difficode' && ping.id === session.id ? 'open' : 'gone';
   } catch (err) {
-    return err.name === 'TimeoutError' ? 'unknown' : 'gone';
+    return err.name === 'TimeoutError' || DENIED.has(err.cause?.code) ? 'unknown' : 'gone';
   }
 }
 
@@ -233,14 +256,18 @@ async function review(argv, values, positionals) {
   const { gitDir, model, readNewSide, rebasing } = await recollect();
   if (model.files.length === 0) {
     log(`nothing to review: no changes between ${model.compare.from} and ${model.compare.to}.`);
+    if (!positionals.length && !values.staged && (await hasParent(process.cwd()))) {
+      log(`to look at the last commit, run \`${COMMAND} HEAD~1\`.`);
+    }
     return EXIT.nothing;
   }
   const agent = await readAgentInput(values, model);
   const store = openStore(gitDir);
+  await prepare(store);
 
   if (values.detach) {
     const nonce = randomBytes(6).toString('hex');
-    await mkdir(store.dir, { recursive: true });
+    const { size: logged } = await stat(store.path('server.log'));
     const args = argv.filter((a) => a !== '--detach');
     const child = startBackground([...args, `--child=${nonce}`], store.path('server.log'));
     child.on('error', (err) => log(`could not start the background session: ${err.message}`));
@@ -252,18 +279,21 @@ async function review(argv, values, positionals) {
         log(describe(model));
         await describeRound(store, model, agent, readNewSide);
         process.stdout.write(`${session.url}\n`);
-        log('give this link to the reviewer, then run `difficode wait` for the review.');
+        log(`give this link to the reviewer, then run \`${COMMAND} wait\` for the review.`);
         return EXIT.ok;
       }
       // On Windows the starter exits with 0 as soon as the session is running.
       if (child.exitCode !== null && (child.exitCode !== 0 || process.platform !== 'win32')) break;
     }
+    const reason = (await readFile(store.path('server.log'))).subarray(logged).toString().trim();
+    if (reason) process.stderr.write(`${reason}\n`);
     log(`the background session did not start. See ${store.path('server.log')}.`);
     return EXIT.noSession;
   }
 
   await stopSession(store);
-  const server = await startServer({ model, readNewSide, rebasing, recollect, context, agent, store, uiDir: UI_DIR, port, undoSeconds });
+  const options = { model, readNewSide, rebasing, recollect, context, agent, store, uiDir: UI_DIR, port, undoSeconds, command: COMMAND };
+  const server = await allowed(startServer(options), 'open a port on 127.0.0.1');
   const session = {
     id: server.id,
     nonce: values.child ?? null,
@@ -327,20 +357,20 @@ async function wait(values) {
   for (;;) {
     const session = await store.readJson('session.json');
     if (!session) {
-      log('no review session in this repository. Start one with `difficode --detach`.');
+      log(`no review session in this repository. Start one with \`${COMMAND} --detach\`.`);
       return EXIT.noSession;
     }
     url = session.url;
     if (session.state === 'sent') return printStored(store, values.format);
     if (session.state === 'stopped' || !alive(session.pid) || (lost && session.id === first?.id)) {
-      log('the session ended without a review. Start a new one with `difficode --detach`.');
+      log(`the session ended without a review. Start a new one with \`${COMMAND} --detach\`.`);
       return EXIT.noSession;
     }
     if (Date.now() >= deadline) break;
     await sleep(400);
   }
   log(`no review yet. The reviewer's link is ${url}`);
-  log('run `difficode wait` again to keep waiting.');
+  log(`run \`${COMMAND} wait\` again to keep waiting.`);
   return EXIT.pending;
 }
 
@@ -357,11 +387,13 @@ async function clean() {
   const session = await store.readJson('session.json');
   if ((await probe(session)) !== 'gone') {
     log(`a review is still open at ${session.url}`);
-    log('nothing was deleted. Wait for the review, or end it with `difficode stop`.');
+    log(`nothing was deleted. Wait for the review, or end it with \`${COMMAND} stop\`.`);
     return EXIT.pending;
   }
   const keep = hasOpenWork(await store.readJson('draft.json')) ? ['draft.json'] : [];
-  const deleted = await store.clear(keep);
+  // Asked first, because deleting tries again for a long time.
+  const ask = access(store.dir, constants.W_OK).catch((err) => err.code !== 'ENOENT' && Promise.reject(err));
+  const deleted = await allowed(ask.then(() => store.clear(keep)), `delete files in ${store.dir}`);
   log(deleted ? `deleted the stored review and file copies in ${store.dir}.` : 'nothing to delete.');
   if (deleted) log('your own files are untouched. The next review shows its whole change, not only what is new.');
   if (keep.length) log('kept draft.json: it has open threads or an unsent review. They come back in the next review.');
@@ -394,12 +426,17 @@ export async function main(commandLine) {
   } catch (err) {
     if (err instanceof UsageError) {
       log(err.message);
-      log('run `difficode --help` for usage.');
+      log(`run \`${COMMAND} --help\` for usage.`);
       return EXIT.usage;
     }
     if (err instanceof GitError) {
       log(err.message);
       return EXIT.usage;
+    }
+    if (err instanceof DeniedError) {
+      log(err.message);
+      log(`if a sandbox runs this command, allow \`${COMMAND}\` to run outside of it: ${GUIDE}`);
+      return EXIT.internal;
     }
     throw err;
   }

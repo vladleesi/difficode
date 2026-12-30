@@ -210,8 +210,8 @@ export function buildResult(review, model) {
   };
 }
 
-/** The review as Markdown, written for the agent that will act on it. */
-export function formatMarkdown(result) {
+/** The review as Markdown, written for the agent that will act on it. `command` is how it can run difficode. */
+export function formatMarkdown(result, command = 'difficode') {
   const { files } = result;
   const out = [`# Code review: ${VERDICTS[result.verdict]}`, ''];
   out.push(
@@ -262,7 +262,7 @@ export function formatMarkdown(result) {
       '',
       `If you change anything before the ${end}, open another review. The reviewer can then look at the new changes only.`,
       '',
-      `Once the work is ${done}, and not before, run \`difficode clean\`. It deletes the stored review and difficode's`,
+      `Once the work is ${done}, and not before, run \`${command} clean\`. It deletes the stored review and difficode's`,
       'copies of the reviewed files, never the files of the project.',
       '',
     );

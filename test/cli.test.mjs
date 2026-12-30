@@ -5,7 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(ROOT, 'bin', 'difficode.mjs');
@@ -336,6 +336,63 @@ test('a session that is too busy to answer is left alone', async (t) => {
   assert.equal(waited.code, 3, 'it may still send its review');
   // This test is the process of that session, so it would not get here if it had been stopped.
   assert.equal((await cli(repo, 'stop')).code, 4);
+});
+
+/** Runs the command as a sandbox would: `code` is JavaScript that replaces what the sandbox forbids. */
+async function sandboxed(repo, code, ...args) {
+  const file = path.join(tmp, `sandbox-${args[0]}-${path.basename(repo)}.mjs`);
+  await writeFile(file, `const deny = (what) => Object.assign(new Error(what + ' EPERM'), { code: 'EPERM' });\n${code}`);
+  return startWith({ ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(file)}` }, repo, ...args).done;
+}
+const NO_PORT = `import net from 'node:net';
+net.Server.prototype.listen = function () { process.nextTick(() => this.emit('error', deny('listen'))); return this; };`;
+const NO_WRITE = `import { promises } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+for (const name of ['appendFile', 'rm']) promises[name] = async () => { throw deny(name); };
+syncBuiltinESMExports();`;
+const NO_CONNECTION = "globalThis.fetch = async () => { throw new TypeError('fetch failed', { cause: deny('connect') }); };";
+
+test('in a sandbox that keeps wait from asking, an open review is neither over nor deleted', async (t) => {
+  const { repo, dir } = await fakeSession(t, 'sandbox-open', () => {});
+  const stored = (await readdir(dir)).sort();
+  assert.equal((await sandboxed(repo, NO_CONNECTION, 'wait', '--timeout', '0')).code, 3);
+  assert.equal((await sandboxed(repo, NO_CONNECTION, 'clean')).code, 3);
+  assert.deepEqual((await readdir(dir)).sort(), stored);
+});
+
+test('what a sandbox forbids is said in plain words, with where to read on', async () => {
+  const repo = await makeRepo('sandbox-denied');
+  const guide = /allow `difficode` to run outside of it: https:.*agents\.md#sandboxes/;
+  const cases = [
+    [NO_WRITE, ['--detach'], 70, /not allowed to write to .*difficode \(EPERM\)/],
+    [NO_PORT, ['--port', '0'], 70, /not allowed to open a port on 127\.0\.0\.1 \(EPERM\)/],
+    [NO_WRITE, ['clean'], 70, /not allowed to delete files in .*difficode \(EPERM\)/],
+  ];
+  for (const [code, args, exit, reason] of cases) {
+    const failed = await sandboxed(repo, code, ...args);
+    assert.equal(failed.code, exit, args[0]);
+    assert.match(failed.stderr, reason);
+    assert.match(failed.stderr, guide);
+    assert.doesNotMatch(failed.stderr, /unexpected|\n\s+at /);
+  }
+});
+
+test('--detach passes on why its background session did not start', async () => {
+  const repo = await makeRepo('sandbox-background');
+  const failed = await sandboxed(repo, NO_PORT, '--detach');
+  assert.equal(failed.code, 4);
+  assert.match(failed.stderr, /not allowed to open a port[^]*did not start/);
+});
+
+test('without uncommitted changes, the last commit is offered when there is one before it', async () => {
+  const repo = await makeRepo('committed', { changed: false });
+  assert.doesNotMatch((await cli(repo)).stderr, /HEAD~1/, 'the first commit has nothing to compare with');
+  await writeFile(path.join(repo, 'a.txt'), 'one\n');
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qam', 'second'], { cwd: repo });
+  const run = await cli(repo);
+  assert.equal(run.code, 1);
+  assert.match(run.stderr, /to look at the last commit, run `difficode HEAD~1`/);
+  assert.doesNotMatch((await cli(repo, '--staged')).stderr, /HEAD~1/);
 });
 
 test('another program on the port of an old session is not taken for it', async (t) => {
