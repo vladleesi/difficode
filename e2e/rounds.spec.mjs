@@ -82,7 +82,7 @@ test('threads from the last review pass the accessibility rules', async ({ page,
   await expect(thread(page, 'Name the rate.').locator('.old-code')).toBeVisible();
   for (const colorScheme of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme });
-    expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id), colorScheme).toEqual([]);
+    expect((await new AxeBuilder({ page }).setLegacyMode().analyze()).violations.map((v) => v.id), colorScheme).toEqual([]);
   }
 });
 

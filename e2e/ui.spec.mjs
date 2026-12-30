@@ -6,7 +6,7 @@ import { expect, test } from './fixture.mjs';
 async function problems(page) {
   // Short transitions blend colours, so they finish first.
   await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect.getTiming().duration < 1000).map((a) => a.finished.catch(() => {}))));
-  const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+  const { violations } = await new AxeBuilder({ page }).setLegacyMode().withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
   return violations.flatMap((v) => v.nodes.map((n) => `${v.id}: ${n.target.join(' ')} ${n.failureSummary.split('\n')[1]?.trim() ?? ''}`));
 }
 
@@ -14,17 +14,24 @@ for (const colorScheme of ['light', 'dark']) {
   test.describe(colorScheme, () => {
     test.use({ colorScheme });
     test('the diff and its comments pass the accessibility rules', async ({ page, review }) => {
+      void review;
       expect(await problems(page), 'the diff').toEqual([]);
-
       await page.keyboard.press('c');
       await page.keyboard.type('Rename this.');
       expect(await problems(page), 'a comment being written').toEqual([]);
+    });
+
+    test('the split layout with a comment passes the accessibility rules', async ({ page, review }) => {
+      void review;
+      await page.keyboard.press('c');
+      await page.keyboard.type('Rename this.');
       await page.keyboard.press('ControlOrMeta+Enter');
       await page.getByRole('button', { name: 'Split' }).click();
       expect(await problems(page), 'the split layout with a comment').toEqual([]);
     });
 
     test('the screens that end a review pass the accessibility rules', async ({ page, review }) => {
+      void review;
       await page.keyboard.press('c');
       await page.keyboard.type('Rename this.');
       await page.keyboard.press('ControlOrMeta+Enter');
@@ -33,6 +40,14 @@ for (const colorScheme of ['light', 'dark']) {
       await page.getByRole('button', { name: 'Submit review' }).click();
       await expect(page.getByRole('heading', { name: 'Review submitted' })).toBeVisible();
       expect(await problems(page), 'the submitted review').toEqual([]);
+    });
+
+    test('the sent review passes the accessibility rules', async ({ page, review }) => {
+      await page.keyboard.press('c');
+      await page.keyboard.type('Rename this.');
+      await page.keyboard.press('ControlOrMeta+Enter');
+      await page.locator('#finish').click();
+      await page.getByRole('button', { name: 'Submit review' }).click();
       await page.getByRole('button', { name: 'Send now and close tab' }).click();
       await expect(page.getByRole('heading', { name: 'Review sent' })).toBeVisible();
       expect(await problems(page), 'the sent review').toEqual([]);
