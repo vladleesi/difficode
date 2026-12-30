@@ -55,6 +55,11 @@ export async function findGitDir(cwd) {
   return path.resolve(dir);
 }
 
+/** Whether there is a commit before the last one. */
+export async function hasParent(cwd) {
+  return (await tryGit(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD~1'])) !== null;
+}
+
 /**
  * @param {string} cwd directory the command was started in
  * @param {{ staged?: boolean, target?: string, context?: number }} spec

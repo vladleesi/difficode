@@ -50,7 +50,7 @@ function sameSecret(a, b) {
  * @param {number} options.undoSeconds how long a submitted review can be taken back
  * @returns {Promise<{ id, port, url, sent: Promise<{result, markdown}>, closed: Promise<void>, close(): void }>}
  */
-export async function startServer({ model, readNewSide, rebasing = false, recollect, context, agent, store, uiDir, port, undoSeconds }) {
+export async function startServer({ model, readNewSide, rebasing = false, recollect, context, agent, store, uiDir, port, undoSeconds, command }) {
   const token = randomBytes(16).toString('hex');
   const cookieSecret = randomBytes(24).toString('hex');
   const id = randomBytes(4).toString('hex');
@@ -263,7 +263,7 @@ export async function startServer({ model, readNewSide, rebasing = false, recoll
         refuseOlder(body);
         const review = normalizeReview(body, model);
         const result = buildResult(review, model);
-        pending = { review, result, markdown: formatMarkdown(result) };
+        pending = { review, result, markdown: formatMarkdown(result, command) };
         await saveDraft(review);
         phase = 'submitted';
         lastError = '';
