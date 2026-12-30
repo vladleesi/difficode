@@ -110,6 +110,63 @@ test('typing goes on where it was when hidden lines arrive in between', async ({
   await expect(file(page, 'app.js').getByLabel('Viewed'), 'the letter is no shortcut').not.toBeChecked();
 });
 
+test('holding Escape is one press, and going on elsewhere takes it back', async ({ page, review }) => {
+  void review;
+  await line(page, 31).click();
+  await page.keyboard.type('A long thought.');
+  for (let i = 0; i < 4; i++) await page.keyboard.down('Escape');
+  await page.keyboard.up('Escape');
+  const drop = page.locator('.composer .drop');
+  await expect(drop).toHaveText('Discard the text?');
+  await expect(page.locator('#said')).toHaveText('Discard the text? Press again to discard it.');
+  await file(page, 'app.js').locator('.path').click();
+  await expect(drop).toHaveText('Cancel');
+  await page.keyboard.press('Escape');
+  await expect(drop).toHaveText('Discard the text?');
+  await expect(box(page)).toHaveValue('A long thought.');
+  await page.keyboard.press('Escape');
+  await expect(box(page)).toHaveCount(0);
+});
+
+test('an edit without a change is nothing to ask about', async ({ page, review }) => {
+  void review;
+  const first = saved(page);
+  await comment(page, 31, 'As it is.');
+  await first;
+  await page.locator('.thread', { hasText: 'As it is.' }).getByRole('button', { name: 'Edit' }).click();
+  const asked = [];
+  page.on('dialog', async (dialog) => {
+    asked.push(dialog.type());
+    await dialog.accept();
+  });
+  await page.locator('#finish').click();
+  await expect(page.locator('#recap')).not.toContainText('unsaved text');
+  await page.reload();
+  await expect(page.locator('.thread', { hasText: 'As it is.' })).toBeVisible();
+  expect(asked).toEqual([]);
+});
+
+test('nothing can be written while newer code is loading, and a failure gives the page back', async ({ page, review }) => {
+  await review.edit({ 30: 'const total = sum(30);', 31: 'const tax = 0;' });
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  await page.route('**/api/refresh', async (route) => {
+    await held;
+    await route.fulfill({ status: 409, json: { error: 'Not now.' } });
+  });
+  review.expectError(/409/);
+  const load = page.getByRole('button', { name: 'Load new code' });
+  await load.click();
+  await expect(page.locator('#app')).toHaveAttribute('inert');
+  await page.keyboard.press('c');
+  await expect(box(page)).toHaveCount(0);
+  release();
+  await expect(page.locator('#code-changed')).toContainText('The new code could not be loaded: Not now.');
+  await comment(page, 30, 'Goes on.');
+  await expect(page.locator('.thread', { hasText: 'Goes on.' })).toBeVisible();
+});
+
 test('two comments of a thread can be edited at the same time', async ({ page, review }) => {
   await comment(page, 31, 'First.');
   const thread = page.locator('.thread', { hasText: 'First.' });
@@ -136,6 +193,7 @@ test('that something is not saved is said in sight, with the reason', async ({ p
   await expect(banner).toHaveText('Changes are not being saved: A comment on app.js is longer than 20,000 characters. Shorten it, or split it in two.');
   await page.locator('main').evaluate((el) => el.scrollTo(0, el.scrollHeight));
   await expect(banner).toBeInViewport({ ratio: 1 });
+  await file(page, 'app.js').getByLabel('Viewed').click(); // the banner covers nothing
   await page.locator('#finish').click();
   await page.getByRole('button', { name: 'Submit review' }).click();
   await expect(page.locator('#finish-error')).toContainText('is longer than 20,000 characters');
@@ -149,14 +207,17 @@ test('what was written while difficode was gone can be sent when it is back', as
   const back = await review.restart(async () => {
     await comment(page, 30, 'While it was gone.');
     await page.locator('#finish').click();
+    await page.locator('#summary').fill('Written last.');
     await page.getByRole('button', { name: 'Submit review' }).click();
     await expect(page.locator('#finish-error')).toContainText('Keep this tab open, start difficode again and open its new link. Then submit here again.');
+    await expect(page.locator('#banner')).toContainText('Changes are not being saved: difficode stopped answering.');
   });
   const other = await page.context().newPage();
   await other.goto(back);
   await expect(other.locator('.file')).toHaveCount(2);
   await other.close();
   await page.getByRole('button', { name: 'Submit review' }).click();
+  await expect(page.locator('.banner')).toHaveCount(0);
   await page.getByRole('button', { name: 'Send now and close tab' }).click();
   await expect(page.getByRole('heading', { name: 'Review sent' })).toBeVisible();
   expect((await review.done).stdout).toMatch(/While it was gone\.[^]*Before\.|Before\.[^]*While it was gone\./);

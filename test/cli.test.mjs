@@ -343,7 +343,9 @@ test('a session that is too busy to answer is left alone', async (t) => {
   const waited = await cli(repo, 'wait', '--timeout', '0');
   assert.equal(waited.code, 3, 'it may still send its review');
   // This test is the process of that session, so it would not get here if it had been stopped.
-  assert.equal((await cli(repo, 'stop')).code, 4);
+  const stopped = await cli(repo, 'stop');
+  assert.equal(stopped.code, 3);
+  assert.match(stopped.stderr, /it does not answer/);
 });
 
 /** Runs the command as a sandbox would: `code` is JavaScript that replaces what the sandbox forbids. */
@@ -587,7 +589,38 @@ test('a proxy for other addresses does not hide an open review', async () => {
   }
 });
 
-test('text from a pipe reaches the background session', { skip: process.platform === 'win32' }, async () => {
+test('a comment that was not sent keeps its line over several starts, also when one of them is about something else', async () => {
+  const repo = await makeRepo('starts');
+  const code = 'function a() {\n  return null;\n}\nfunction b() {\n  return null;\n}\n';
+  const edit = (top) => writeFile(path.join(repo, 'a.txt'), top + code);
+  const open = async (...args) => {
+    const { origin, href } = new URL((await cli(repo, '--detach', '--port', '0', ...args)).stdout.trim());
+    const headers = { Cookie: (await fetch(href, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0], 'Content-Type': 'application/json' };
+    return { origin, headers, review: await (await fetch(`${origin}/api/review`, { headers })).json() };
+  };
+  const line = { side: 'new', line: 5 };
+  const comment = { id: 't1', path: 'a.txt', start: line, end: line, quote: [{ t: 'add', s: '  return null;' }], comments: [{ id: 'c1', author: 'you', body: 'Why?', at: 1 }] };
+  try {
+    await edit('');
+    const { origin, headers } = await open();
+    const saved = await fetch(`${origin}/api/draft`, { method: 'PUT', headers, body: JSON.stringify({ verdict: null, summary: '', viewed: [], threads: [comment] }) });
+    assert.equal(saved.status, 200);
+    await writeFile(path.join(repo, 'b.txt'), 'other\n');
+    execFileSync('git', ['add', 'b.txt'], { cwd: repo });
+    assert.equal((await cli(repo, '--detach', '--port', '0', '--staged')).code, 0);
+    assert.deepEqual((await open()).review.draft.threads[0].end, line, 'the staged change has no place for it');
+    for (const top of ['// one\n', '// one\n// two\n']) {
+      await edit(top);
+      assert.equal((await cli(repo, '--detach', '--port', '0', '--summary', 'Again.')).code, 0);
+    }
+    const { review } = await open();
+    assert.deepEqual(review.draft.threads.map((t) => t.end.line), [7]);
+  } finally {
+    await cli(repo, 'stop');
+  }
+});
+
+test('text from a pipe reaches the background session', async () => {
   const repo = await makeRepo('pipe');
   try {
     const child = spawn(process.execPath, [BIN, '--detach', '--port', '0', '--summary', '@/dev/stdin'], { cwd: repo, stdio: ['pipe', 'pipe', 'inherit'] });

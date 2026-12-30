@@ -38,7 +38,7 @@ Comments are safer:
   the code and the agent's notes are the same.
 - That changes are not being saved is now said where you can see it, however far you scrolled.
 - A comment of more than 20,000 characters is refused with the reason. Before, its end was cut without a word.
-- A review sent in the moment the session ends still reaches the agent.
+- On macOS and Linux, a review that is being sent in the moment the session ends still reaches the agent.
 - A comment stays on its own line when others in the file read the same. When its code is gone, it says so instead of
   moving to a line that looks alike.
 - Open threads come along when the agent creates a branch or commits without one. Threads that wait for another branch
@@ -54,6 +54,7 @@ The review says what you meant:
 - With `core.autocrlf`, as in Git for Windows, comments follow their lines, and `git add` alone is no change.
 - Hidden lines of a file that has changed meanwhile are not mixed with the older ones on the page.
 - Comments show all of their text around code in backticks.
+- In Safari, "Undo" has the keyboard after submitting, as in other browsers.
 
 For agents:
 
@@ -62,6 +63,7 @@ For agents:
 - `--summary` and `--notes` can read from a pipe with `--detach`. Notes with `null` fields or a byte order mark work, and
   what does not fit is said.
 - `difficode stop` ends a review in the foreground with exit code 4, as documented, and not with 130.
+- `difficode stop` tells a review that is too busy to answer (exit code 3) from none at all (4).
 - An empty value, such as `--timeout ""`, is refused. It counted as 0.
 - `HTTP_PROXY` no longer hides an open review from `wait`, `stop` and `clean`.
 - `--staged` names files it leaves out because of merge conflicts.

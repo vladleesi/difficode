@@ -38,8 +38,11 @@ function anchors(before, a, aEnd, after, b, bEnd) {
 export function matchLines(before, after) {
   const to = new Array(before.length).fill(-1);
   const parts = [[0, before.length, 0, after.length]];
-  while (parts.length) {
+  // Real files are done after a few rounds. One that is made to need thousands of them keeps what was found so far.
+  let left = 50 * (before.length + after.length);
+  while (parts.length && left >= 0) {
     let [a, aEnd, b, bEnd] = parts.pop();
+    left -= aEnd - a + bEnd - b;
     while (a < aEnd && b < bEnd && before[a] === after[b]) to[a++] = b++;
     while (a < aEnd && b < bEnd && before[aEnd - 1] === after[bEnd - 1]) to[--aEnd] = --bEnd;
     if (a === aEnd || b === bEnd) continue;

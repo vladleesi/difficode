@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -121,6 +121,13 @@ test('a change that reads the same is still a change', async () => {
   assert.deepEqual(await earlierLines(dir, 'last.txt', hashOf('last.txt')), ['end']);
   assert.equal(await earlierLines(dir, 'last.txt', 'another'), null, 'a copy of other code');
   assert.equal(await earlierLines(dir, 'link', hashOf('link')), null, 'not copied');
+  const list = path.join(dir, 'seen', 'files.json');
+  const current = await readFile(list, 'utf8');
+  const { files, ...rest } = JSON.parse(current);
+  for (const file of Object.values(files)) delete file.hash;
+  await writeFile(list, JSON.stringify({ ...rest, files }));
+  assert.deepEqual(await earlierLines(dir, 'last.txt', 'the hash of 0.6.1'), ['end'], 'after an update from a version that stored no hash');
+  await writeFile(list, current);
 
   await put('latin.txt', latin(0xa5));
   await put('last.txt', 'end');

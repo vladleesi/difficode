@@ -206,6 +206,9 @@ test('git add changes neither a file nor its hash, also with CRLF that git conve
   assert.deepEqual(await after.readNewSide('windows.txt'), ['a', 'b'], 'the lines of the diff');
   const raw = after.model.files.find((f) => f.path === 'raw.txt');
   assert.deepEqual(raw.hunks[0].rows.map((r) => r.s), ['a\r', 'b\r'], 'git leaves this one alone');
+  run('rm', '-q', '-r', '--cached', 'windows.txt');
+  run('config', 'core.autocrlf', 'Yes');
+  assert.deepEqual(hashes(await collect(dir)), hashes(before), 'another way to write true');
 });
 
 test('a new executable is named, and bytes that are no text tell versions apart', { skip: process.platform === 'win32' }, async (t) => {

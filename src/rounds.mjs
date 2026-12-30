@@ -29,13 +29,17 @@ export function hasOpenWork(draft) {
   return Boolean(draft?.summary?.trim?.()) || threads.some(needed);
 }
 
-/** Where `wanted` stands in `rows` as one block. -1 when it is gone, or there is more than one such place. */
-function findBlock(rows, wanted) {
+/**
+ * Where `wanted` stands in `rows` as one block. -1 when it is gone, or there is more than one such place. `cameFrom`
+ * has the earlier index of the rows that stayed: a block that was one before is other code that reads the same.
+ */
+function findBlock(rows, wanted, cameFrom = new Map()) {
   // A lone brace or an empty line is everywhere, so finding one says nothing.
   if (!wanted.some((s) => /[\p{L}\p{N}]/u.test(s))) return -1;
   let found = -1;
   for (let i = 0; i + wanted.length <= rows.length; i++) {
     if (!wanted.every((s, k) => rows[i + k].s.slice(0, MAX_QUOTE_TEXT) === s && rows[i + k].line === rows[i].line + k)) continue;
+    if (cameFrom.has(i) && wanted.every((_, k) => cameFrom.get(i + k) === cameFrom.get(i) + k)) continue;
     if (found >= 0) return -1; // a guess could put the comment on the wrong one
     found = i;
   }
@@ -77,10 +81,8 @@ async function follow(thread, file, code) {
       if (first >= 0 && wanted.every((_, k) => to[from - 1 + k] === first + k)) at = first;
     }
     if (at < 0) {
-      // It did not stay, but it can have moved. Lines that were there before are other code that reads the same.
-      const stayed = new Set(to ?? []);
-      rows = rows.filter((_, i) => !stayed.has(i));
-      at = findBlock(rows, wanted);
+      // It did not stay, but it can have moved. A single line of it, such as a brace, can still be taken for one that stayed.
+      at = findBlock(rows, wanted, new Map((to ?? []).map((now, then) => [now, then])));
     }
   }
   if (at < 0) return null;

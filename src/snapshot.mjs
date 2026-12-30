@@ -55,7 +55,8 @@ const listed = async (dir, name) => {
 export async function earlierLines(dir, file, hash) {
   for (const name of ['now', 'seen']) {
     const files = (await listed(dir, name))?.files;
-    if (!hash || !files || !Object.hasOwn(files, file) || files[file].hash !== hash || !files[file].text) continue;
+    // Copies of version 0.6 have no hash, but they belong to the draft of that version.
+    if (!hash || !files || !Object.hasOwn(files, file) || (files[file].hash ?? hash) !== hash || !files[file].text) continue;
     const text = await readFile(path.join(dir, name, sha1(file)), 'utf8').catch(() => null);
     if (text !== null) return text.split('\n').slice(0, -1);
   }

@@ -221,7 +221,7 @@ svg.i {
 /* Shell */
 .app {
   display: grid;
-  grid-template-rows: 52px minmax(0, 1fr);
+  grid-template-rows: 52px auto minmax(0, 1fr);
   block-size: 100dvh;
 }
 /* The empty page stays out of sight until the diff is there, so nothing moves on a refresh. A slow start shows it. */
@@ -557,16 +557,11 @@ main {
 main:focus {
   outline: none;
 }
-/* On the box and not on the text in it: something sticky stays inside its parent. */
-#banner {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 5;
-}
 .banner {
   padding: 10px 20px;
   background: var(--del);
   color: var(--text);
+  overflow-wrap: anywhere;
 }
 .note-block {
   padding: 22px 24px 6px;
@@ -1537,6 +1532,9 @@ legend {
   }
   .code .x {
     text-decoration: underline;
+  }
+  td.sel.code .x {
+    background: none;
   }
   .find {
     border: 1px solid;

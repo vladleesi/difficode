@@ -6,6 +6,7 @@ import { appendFileSync, openSync } from 'node:fs';
 import { access, appendFile, constants, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
+import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { collect, findGitDir, GitError, hasParent } from './git.mjs';
@@ -163,18 +164,30 @@ async function probe(session) {
   }
 }
 
-/** Ends an earlier session for this repository. Null when there is none, and 'sent' when its review was already on its way. */
+/**
+ * Ends an earlier session for this repository. Null when there is none, 'sent' when its review was already on its way,
+ * and 'unknown' when it is there but does not answer. It is not ended then, because it could be another program.
+ */
 async function stopSession(store) {
   const session = await store.readJson('session.json');
-  if ((await probe(session)) !== 'open') return null;
+  let there = await probe(session);
+  for (let i = 0; i < 4 && there === 'unknown'; i++) {
+    await sleep(100);
+    there = await probe(session);
+  }
+  if (there !== 'open') return there === 'unknown' ? there : null;
   try {
     process.kill(session.pid, 'SIGTERM');
   } catch (err) {
     if (err.code !== 'ESRCH') throw err; // it just ended by itself
   }
-  // A large review takes a moment to be stored.
-  for (let i = 0; i < 160 && alive(session.pid); i++) await sleep(50);
-  const now = await store.readJson('session.json');
+  // A large review takes a moment to be stored. The process can stay listed after its end, as in some containers.
+  let now = session;
+  for (let i = 0; i < 160 && alive(session.pid) && !(now?.id === session.id && now.state !== 'open'); i++) {
+    await sleep(50);
+    now = await store.readJson('session.json');
+  }
+  now = await store.readJson('session.json');
   if (now?.id === session.id && now.state === 'sent') return 'sent';
   await store.write('session.json', { ...session, state: 'stopped' });
   return 'stopped';
@@ -231,11 +244,13 @@ function backgroundArgs() {
 }
 
 async function readAgentInput(values, model, readNewSide) {
-  const withoutMark = (text) => text.replace(/^\uFEFF/, ''); // Windows programs like to start a file with one
+  const withoutMark = (words) => words.replace(/^\uFEFF/, ''); // Windows programs like to start a file with one
+  // Linux does not open its input by this name when the program that started difficode connected it with a socket, as Node does.
+  const given = (file) => (file === '/dev/stdin' ? text(process.stdin) : readFile(file, 'utf8'));
   let summary = values.summary ?? '';
   if (summary.startsWith('@')) {
     const file = summary.slice(1);
-    summary = await readFile(file, 'utf8').then(withoutMark, (err) => {
+    summary = await given(file).then(withoutMark, (err) => {
       throw new UsageError(`--summary: cannot read ${file}: ${err.message}`);
     });
   }
@@ -244,7 +259,7 @@ async function readAgentInput(values, model, readNewSide) {
   if (values.notes) {
     let notes;
     try {
-      notes = JSON.parse(withoutMark(await readFile(values.notes, 'utf8')));
+      notes = JSON.parse(withoutMark(await given(values.notes)));
     } catch (err) {
       throw new UsageError(`--notes: cannot read ${values.notes} as JSON: ${err.message}`);
     }
@@ -366,6 +381,7 @@ async function review(argv, values, positionals) {
   // Two starts at the same time would each leave a server, and only one of them could be found again.
   const { server, session } = await store.alone(async () => {
     const before = await stopSession(store);
+    if (before === 'unknown') log('an earlier review does not answer and could not be ended. Its link may still work, but only the new one counts.');
     const started = await allowed(startServer(options), 'open a port on 127.0.0.1');
     process.once('SIGINT', () => {
       interrupted = true;
@@ -461,6 +477,10 @@ async function wait(values) {
 async function stop() {
   const store = openStore(await findGitDir(process.cwd()));
   const stopped = await stopSession(store);
+  if (stopped === 'unknown') {
+    log('a review is open, but it does not answer. Try again in a moment.');
+    return EXIT.pending;
+  }
   if (stopped === 'sent') log(`the review was already on its way and has been sent. Run \`${COMMAND} wait\` to read it.`);
   else log(stopped ? 'session stopped.' : 'no session is running for this repository.');
   return stopped ? EXIT.ok : EXIT.noSession;

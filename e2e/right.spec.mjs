@@ -29,6 +29,15 @@ test('a verdict that was only suggested follows the comments, one that was chose
   await page.locator('.thread', { hasText: 'This is a bug.' }).getByRole('button', { name: 'Resolve' }).click();
   await page.locator('#finish').click();
   await checked('Approve');
+  await submit(page);
+  await expect(page.locator('#outbox-verdict')).toHaveText('Approved');
+  await page.reload();
+  await expect(page.locator('#outbox-verdict')).toHaveText('Approved');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await line(page, 30).click();
+  await comment(page, 'Another bug.');
+  await page.locator('#finish').click();
+  await checked('Request changes');
   await page.getByText('Feedback and questions, no verdict.').click();
   await page.getByRole('button', { name: 'Keep reviewing' }).click();
   await page.locator('#finish').click();
@@ -114,6 +123,15 @@ test('a comment shows every word around its code', async ({ page, review }) => {
   await expect(text.locator('pre')).toHaveText('const x = 1;');
   await expect(text.locator(':scope > code')).toHaveText(['foo()', 'bar', 'a ` b', 'const y = 2']);
   expect(await text.evaluate((el) => el.textContent)).toBe('Use foo() or bar, not a ` b.\nconst x = 1;Done ` here.\nconst y = 2');
+});
+
+test('a code block can have more than a language behind its backticks', async ({ page, review }) => {
+  void review;
+  await line(page, 31).click();
+  await comment(page, '```js title="a.js"\nconst x = 1;\n```\nPlease keep this name.');
+  const text = page.locator('.thread .text', { hasText: 'Please' });
+  await expect(text.locator('pre')).toHaveText('const x = 1;');
+  expect(await text.evaluate((el) => el.lastChild.textContent)).toBe('Please keep this name.');
 });
 
 test('comments on a very long line do not make the review too large', async ({ page, review }) => {

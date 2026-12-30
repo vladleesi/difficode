@@ -312,7 +312,8 @@ function onePerPath(files) {
 
 /** The untracked files whose CRLF line ends git turns into LF, so that they read the same before and after `git add`. */
 async function convertedFiles(root) {
-  const byDefault = ['true', 'input'].includes(await tryGit(root, ['config', '--get', 'core.autocrlf']));
+  // Git's other words for "true", and "input", which is not one of them.
+  const byDefault = /^(true|yes|on|input|0*[1-9]\d*)$/i.test((await tryGit(root, ['config', '--get', 'core.autocrlf'])) ?? '');
   const listed = (await tryGit(root, ['ls-files', '--others', '--exclude-standard', '--eol', '-z'])) ?? '';
   const names = new Set();
   for (const entry of listed.split('\0')) {

@@ -91,6 +91,19 @@ export async function startServer({ model, readNewSide, base, continues, rebasin
   const hashesOf = ({ files }) => Object.fromEntries(files.map((f) => [f.path, f.hash]));
   let hashes = hashesOf(model);
 
+  // The copy of the code that a stored draft belongs to is replaced now, so its threads move to the new code, unless one
+  // of them has no place there: then this may be the review of something else, and the next start looks again.
+  const placed = (t) => t?.end;
+  const changed = Object.entries(stored?.hashes ?? {}).some(([file, hash]) => hashes[file] !== hash);
+  if (changed && stored.branch === model.branch && stored.threads?.some?.(placed)) {
+    const known = await roundOf(store.dir, stored, { base, continues });
+    const moved = await reconcileDraft(await store.readJson('draft.json'), model, { threads: [] }, readNewSide, known);
+    const places = new Map(moved.review.threads.map((t) => [t.id, placed(t)]));
+    if (stored.threads.every((t) => !placed(t) || places.get(t.id))) {
+      await store.write('draft.json', { ...stored, ...moved.review, hashes, branch: model.branch, base, parked: moved.parked, revision }).catch(() => {});
+    }
+  }
+
   // Runs next to the start, so the link does not wait for it. Without a copy only the comparison is missing.
   const compare = () =>
     takeSnapshot(store.dir, model, readNewSide)
@@ -119,7 +132,7 @@ export async function startServer({ model, readNewSide, base, continues, rebasin
   function status() {
     const body = { phase, error: lastError, revision };
     if (phase === 'submitted') body.msLeft = Math.max(0, sendAt - Date.now());
-    if (phase !== 'open') body.markdown = pending.markdown;
+    if (phase !== 'open') Object.assign(body, { markdown: pending.markdown, verdict: pending.review.verdict });
     return body;
   }
 
@@ -159,7 +172,10 @@ export async function startServer({ model, readNewSide, base, continues, rebasin
     lingerTimer = setTimeout(close, 300);
   }
 
+  let closing = false;
   async function close() {
+    closing = true;
+    await last; // a submit that is just being stored would start the countdown again
     clearTimeout(sendTimer);
     await delivery; // a review on its way to the agent gets there, also when the session is ended right now
     clearTimeout(lingerTimer);
@@ -240,6 +256,7 @@ export async function startServer({ model, readNewSide, base, continues, rebasin
 
   /** Every save replaces the whole review, so it has to come from a tab that knows this code and all comments so far. */
   function check(body) {
+    if (closing) throw new HttpError(409, 'difficode is being ended.');
     if (phase !== 'open') throw new HttpError(409, 'The review is already submitted.');
     if (body?.hash !== undefined && body.hash !== model.hash) throw new HttpError(409, 'Newer code was loaded in another tab. Go on there, or reload this one.');
     if (body?.revision !== undefined && body.revision !== revision && !(lastTab && body.tab === lastTab)) {
@@ -300,7 +317,8 @@ export async function startServer({ model, readNewSide, base, continues, rebasin
           check(body);
           const review = normalizeReview(body, model);
           const result = buildResult(review, model);
-          await saveDraft(review, body?.tab);
+          // A verdict that the page only suggested is open again after Undo.
+          await saveDraft(body?.guessed ? { ...review, verdict: null } : review, body?.tab);
           pending = { review, result, markdown: formatMarkdown(result, command) };
           phase = 'submitted';
           lastError = '';

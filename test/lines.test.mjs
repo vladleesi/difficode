@@ -17,6 +17,19 @@ test('lines that read the same are told apart by those around them', () => {
   assert.deepEqual(matchLines(lines('f1 return f2 return'), lines('f1 throw f2 return')), [0, -1, 2, 3], 'the changed one is not the other one');
 });
 
+test('a file made to need a round for every line ends soon, with nothing wrong in it', () => {
+  const before = ['s'];
+  const after = ['t'];
+  for (let i = 0; i < 25_000; i++) {
+    before.push(`m${i}`, `m${i + 2}`, `a${i}`);
+    after.push(`m${i}`, `m${i + 2}`, `b${i}`);
+  }
+  const started = performance.now();
+  const to = matchLines(before, after);
+  assert.ok(performance.now() - started < 10_000);
+  assert.ok(to.every((at, i) => at < 0 || after[at] === before[i]));
+});
+
 test('for any edit, matched lines read the same and keep their order', () => {
   let seed = 11;
   const random = (n) => (seed = (seed * 48271) % 2147483647) % n;

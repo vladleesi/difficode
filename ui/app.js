@@ -184,12 +184,13 @@
         S.revision = (await api.saveDraft(payload())).revision;
         if (S.saveFailed) {
           S.saveFailed = false;
-          banner('');
+          banner('save');
         }
       } catch (err) {
         S.unsaved = true;
         S.saveFailed = true;
         banner(
+          'save',
           err.offline
             ? 'Changes are not being saved: difficode stopped answering. Keep this tab open and check the terminal.'
             : `Changes are not being saved: ${err.message}`,
@@ -202,7 +203,9 @@
 
   /** The page goes away, so the last change is sent in a way that outlives it. */
   window.addEventListener('pagehide', () => {
-    if (S.unsaved && S.phase === 'review' && !S.leaving && !api.demo) call('PUT', '/api/draft', payload(), { keepalive: true }).catch(() => {});
+    if (!S.unsaved || S.phase !== 'review' || S.leaving || api.demo) return;
+    // The browser may keep the page and show it again, and it goes on from what was stored here.
+    call('PUT', '/api/draft', payload(), { keepalive: true }).then((stored) => (S.revision = stored.revision), () => {});
   });
   // Browsers send no more than 64 KB from a page that is gone.
   const fitsLastCall = () => new Blob([JSON.stringify(payload())]).size < 60_000;
@@ -369,9 +372,15 @@
     const inline = (part) => {
       let done = 0;
       // As in Markdown, a run of backticks ends at the next run of the same length.
-      for (const m of part.matchAll(/(`+)([^`]|[^`].*?[^`])\1(?!`)/gs)) {
-        box.append(part.slice(done, m.index), h('code', {}, m[2]));
-        done = m.index + m[0].length;
+      const runs = [...part.matchAll(/`+/g)];
+      for (let i = 0; i < runs.length; i++) {
+        const [ticks] = runs[i];
+        let end = i + 1;
+        while (end < runs.length && runs[end][0].length !== ticks.length) end++;
+        if (end === runs.length) continue;
+        box.append(part.slice(done, runs[i].index), h('code', {}, part.slice(runs[i].index + ticks.length, runs[end].index)));
+        done = runs[end].index + ticks.length;
+        i = end;
       }
       box.append(part.slice(done));
     };
@@ -382,7 +391,7 @@
         box.append(h('pre', {}, h('code', {}, code.join('\n'))));
         code = null;
       } else if (code) code.push(line);
-      else if (/^\s*```[\w+#.-]*\s*$/.test(line)) {
+      else if (/^\s*```[^`]*$/.test(line)) {
         if (plain.length) inline(`${plain.join('\n')}\n`);
         plain = [];
         code = [];
@@ -420,10 +429,7 @@
         autosize(area);
         onInput(area.value);
         const drop = area.parentElement.querySelector(':scope > .row-actions .drop');
-        if (drop && drop.dataset.sure) {
-          delete drop.dataset.sure;
-          drop.textContent = 'Cancel';
-        }
+        if (drop && drop.dataset.sure) keepText(drop);
       },
       onkeydown: (e) => {
         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
@@ -432,7 +438,7 @@
         } else if (e.key === 'Escape' && onCancel && !composing(e)) {
           e.preventDefault();
           e.stopPropagation();
-          onCancel();
+          if (!e.repeat) onCancel(); // a key that is held down is one press
         }
       },
     });
@@ -553,12 +559,26 @@
     if (!typed) return true;
     const button = box && box.querySelector('.drop');
     if (!button) return false;
+    $('said').textContent = '';
     if (button.dataset.sure) return true;
     button.dataset.sure = '1';
-    button.setAttribute('aria-live', 'polite');
     button.textContent = 'Discard the text?';
+    $('said').textContent = 'Discard the text? Press again to discard it.';
     button.scrollIntoView({ block: 'nearest' });
     return false;
+  }
+  function keepText(button) {
+    delete button.dataset.sure;
+    button.textContent = 'Cancel';
+    $('said').textContent = '';
+  }
+  // Going on elsewhere is an answer too: the next Escape asks again.
+  for (const type of ['pointerdown', 'focusin']) {
+    document.addEventListener(type, (e) => {
+      for (const button of document.querySelectorAll('.drop[data-sure]')) {
+        if (!button.closest('.row-actions').parentElement.contains(e.target)) keepText(button);
+      }
+    });
   }
 
   function removeComment(t, c) {
@@ -827,8 +847,9 @@
   async function expandGap(f, gap, mode) {
     try {
       if (!f.lines) f.lines = (await api.file(f.path)).lines;
+      banner('load');
     } catch (err) {
-      banner(`Could not load ${f.path}: ${err.message}`);
+      banner('load', `Could not load ${f.path}: ${err.message}`);
       return;
     }
     const at = f.blocks.indexOf(gap);
@@ -1017,7 +1038,7 @@
       ),
     );
     const tagText = f.binary ? 'binary' : f.status === 'modified' ? '' : f.status === 'added' ? 'new' : f.status;
-    const mode = !f.mode || (f.status !== 'added' && !f.hunks.length) ? '' : { '100644 → 100755': 'now executable', '100755 → 100644': 'no longer executable' }[f.mode] || f.mode;
+    const mode = !f.mode || (f.status !== 'added' && !f.hunks.length && !f.binary) ? '' : { '100644 → 100755': 'now executable', '100755 → 100644': 'no longer executable' }[f.mode] || f.mode;
     f.toggle = h('button', {
       class: 'btn icon toggle',
       type: 'button',
@@ -1203,16 +1224,18 @@
       syncFile(f);
       observer.observe(f.el);
     }
-    main.replaceChildren(h('h1', { class: 'unseen' }, `Changes in ${S.model.repo}`), h('div', { id: 'banner' }), roundBox, notesBox, list);
+    main.replaceChildren(h('h1', { class: 'unseen' }, `Changes in ${S.model.repo}`), roundBox, notesBox, list);
     renderRound();
     renderNotes();
   }
 
-  function banner(message) {
+  /** One line above the diff for each thing that went wrong, until it works again. */
+  function banner(about, message = '') {
     const box = $('banner');
-    if (!box) return;
-    box.replaceChildren();
-    if (message) box.append(h('p', { class: 'banner', role: 'alert' }, message));
+    const before = [...box.children].find((el) => el.dataset.about === about);
+    if (before && before.textContent === message) return;
+    if (before) before.remove();
+    if (message) box.append(h('p', { class: 'banner', role: 'alert', dataset: { about } }, message));
   }
 
   function setCurrent(f) {
@@ -1800,6 +1823,7 @@
         return;
       }
       button.disabled = true;
+      $('app').inert = true; // what is written now would not come along
       try {
         S.unsaved = true;
         await saveNow();
@@ -1807,7 +1831,9 @@
         await api.refresh();
         reload();
       } catch (err) {
+        $('app').inert = false;
         button.disabled = false;
+        button.focus();
         text.replaceChildren(`The new code could not be loaded: ${err.message}`);
       }
     };
@@ -1829,7 +1855,7 @@
     let count = S.composer && S.composer.text.trim() ? 1 : 0;
     for (const t of S.threads) {
       if ((t._reply || '').trim()) count++;
-      for (const c of t.comments) if (c._edit !== undefined) count++;
+      for (const c of t.comments) if (c._edit !== undefined && c._edit.trim() !== c.body) count++;
     }
     return count;
   }
@@ -1873,14 +1899,18 @@
       const verdict = chosenVerdict();
       clearTimeout(saveTimer);
       await saving;
-      const state = await api.submit(payload(verdict));
+      const state = await api.submit({ ...payload(verdict), guessed: !S.verdict });
       S.revision = state.revision;
       S.unsaved = false;
+      S.saveFailed = false;
+      banner('save');
+      banner('send');
       S.guessed = !S.verdict;
       S.verdict = verdict;
       finishDialog.close();
       enterOutbox(state);
     } catch (err) {
+      if (S.unsaved) save(); // the one that was waiting made way for this
       $('finish-error').hidden = false;
       $('finish-error').textContent = err.offline
         ? 'difficode is not running any more, so the review cannot be sent. Keep this tab open, start difficode again and open its new link. Then submit here again.'
@@ -1971,7 +2001,7 @@
     clearInterval(ticker);
     ticker = setInterval(tick, 200);
     tick();
-    undoButton.focus();
+    setTimeout(() => undoButton.focus()); // Safari refuses it while the dialog is still closing
   }
 
   function leaveOutbox(message) {
@@ -1981,7 +2011,9 @@
     setTitle();
     $('outbox').hidden = true;
     $('app').inert = false;
-    banner(message || '');
+    if (S.guessed) S.verdict = null;
+    S.guessed = false;
+    banner('send', message);
     $('finish').focus();
   }
 
@@ -1989,10 +2021,6 @@
     if (S.phase !== 'submitted') return;
     try {
       await api.undo();
-      if (S.guessed) {
-        S.verdict = null;
-        save();
-      }
       leaveOutbox();
     } catch (err) {
       if (err.offline) return showSent(false);
@@ -2146,7 +2174,7 @@
       }
       return;
     }
-    if (S.phase !== 'review' || !S.model || document.querySelector('dialog[open]')) return;
+    if (S.phase !== 'review' || !S.model || $('app').inert || document.querySelector('dialog[open]')) return;
     const typing = e.target.closest('input, textarea, select, [contenteditable]');
     // On a Mac, Ctrl+F moves the cursor in a text field.
     if (e.key.toLowerCase() === 'f' && (e.metaKey || (e.ctrlKey && (MOD === 'Ctrl' || !typing))) && !e.shiftKey && !e.altKey) {
@@ -2211,7 +2239,7 @@
         break;
       case 'Escape':
         if (find.open) closeFind();
-        else if (S.composer) dropComposer();
+        else if (S.composer && !e.repeat) dropComposer();
         return;
       default:
         return;
@@ -2299,6 +2327,10 @@
     $('app').classList.remove('loading');
 
     watchCode();
+    if (data.phase !== 'open') {
+      S.guessed = !S.verdict;
+      S.verdict = data.verdict;
+    }
     if (data.phase === 'submitted') enterOutbox(data);
     else if (data.phase === 'sent') {
       S.markdown = data.markdown || '';

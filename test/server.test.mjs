@@ -30,7 +30,7 @@ let dir;
 before(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), 'difficode-test-'));
 });
-after(() => rm(dir, { recursive: true, force: true }));
+after(() => rm(dir, { recursive: true, force: true, maxRetries: 10 }));
 
 async function start(name, undoSeconds, wrapStore = (store) => store) {
   const store = wrapStore(openStore(path.join(dir, name)));
@@ -116,6 +116,48 @@ test('a draft is saved and comes back in the next session', async () => {
     second.server.close();
     await second.server.closed;
   }
+});
+
+test('a verdict that was only suggested is open again after Undo, and still what is sent', async () => {
+  const { server, request } = await start('guessed', 60);
+  const verdicts = async () => {
+    const page = await (await request('GET', '/api/review')).json();
+    return [page.draft.verdict, page.verdict];
+  };
+  await request('POST', '/api/submit', { ...review, verdict: 'approve', guessed: true });
+  assert.deepEqual(await verdicts(), [null, 'approve'], 'a page that is loaded again knows both');
+  await request('POST', '/api/undo', {});
+  assert.deepEqual(await verdicts(), [null, undefined]);
+  await request('POST', '/api/submit', { ...review, verdict: 'approve', guessed: true });
+  await request('POST', '/api/send', {});
+  assert.equal((await server.sent).result.verdict, 'approve');
+  await server.close();
+});
+
+test('a review submitted while the session is being ended stays as a draft, and nothing runs on', async () => {
+  let release;
+  let started;
+  const held = new Promise((resolve) => (release = resolve));
+  const writing = new Promise((resolve) => (started = resolve));
+  const { server, store, request } = await start('ending', 0.1, (real) => ({
+    ...real,
+    async write(name, content) {
+      if (name === 'draft.json') {
+        started();
+        await held;
+      }
+      return real.write(name, content);
+    },
+  }));
+  const submitted = request('POST', '/api/submit', review).catch(() => null);
+  await writing;
+  const closed = server.close();
+  release();
+  await closed;
+  await submitted;
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.equal(await store.readText('review.md'), null, 'not sent behind the back of the agent');
+  assert.equal((await store.readJson('draft.json')).summary, 'Please fix.');
 });
 
 test('submit can be undone, and is sent once the undo window passes', async () => {

@@ -81,11 +81,15 @@ export function openStore(gitDir) {
     /** Moves a damaged draft out of the way, so that it is neither overwritten nor deleted. Its new name, or null when all is well. */
     async setAsideDamaged() {
       let text;
-      try {
-        text = await readFile(at('draft.json'), 'utf8');
-      } catch (err) {
-        if (err.code === 'ENOENT') return null;
-        throw err;
+      for (let attempt = 1; text === undefined; attempt++) {
+        try {
+          text = await readFile(at('draft.json'), 'utf8');
+        } catch (err) {
+          if (err.code === 'ENOENT') return null;
+          // Windows refuses to read a file while the open page replaces it.
+          if (process.platform !== 'win32' || attempt === 40 || !BUSY.has(err.code)) throw err;
+          await sleep(25);
+        }
       }
       try {
         const draft = JSON.parse(text);

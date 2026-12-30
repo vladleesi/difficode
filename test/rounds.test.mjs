@@ -128,6 +128,17 @@ test('a thread stays on its own line when others read the same', async () => {
   assert.deepEqual(place(review.threads[0]), [4, 4], 'code that moved is found');
 });
 
+test('a function moved below another one keeps its comment, although each of its lines alone could be the other one', async () => {
+  const load = ['function load() {', '  return read();', '}'];
+  const save = ['function save() {', '  return write();', '}'];
+  const earlier = async () => [...load, '', ...save, ''];
+  const draft = { hashes: { 'a.kt': 'h' }, threads: [thread('t', { start: at(1), end: at(3), quote: add(...load) })] };
+  const moved = await reconcile(draft, { lines: [...save, '', ...load, ''], earlier });
+  assert.deepEqual(place(moved.review.threads[0]), [5, 7]);
+  const twice = await reconcile(draft, { lines: [...save, '', ...load, '', ...load, ''], earlier });
+  assert.deepEqual(place(twice.review.threads[0]), [null, null], 'no guess between two copies');
+});
+
 test('a removed line keeps its number while the old file is the same, and is not looked for elsewhere', async () => {
   const old = thread('t', { path: 'b.kt', start: at(8, 'old'), end: at(8, 'old'), quote: [{ t: 'del', s: 'drop()' }] });
   const on = (rows) => ({ ...model, files: [{ path: 'b.kt', hash: 'new', hunks: [{ rows }] }] });
