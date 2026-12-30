@@ -2,7 +2,9 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
-## 0.6.0
+## 0.6.1
+
+There is no 0.6.0 on npm. Its release was stopped by a check, and everything in it is here.
 
 - `difficode clean` deletes the stored review and the copies of the reviewed files in `.git/difficode/`. Open threads
   and a review you have not sent are kept, and it does nothing while a review is open. To review against a branch
@@ -12,6 +14,7 @@ Versions follow [Semantic Versioning](https://semver.org).
   `AGENTS.md` says so too.
 - Opening or reloading the link shows the code as it is now. Before, it showed the code from when the review started
   and offered the new one a few seconds later. The notice still comes when the code changes while you read.
+- Tabs and buttons no longer jump when the diff takes long to load.
 - When another tab went on to newer code, a tab with the older code says so and no longer saves over it.
 
 ## 0.5.0

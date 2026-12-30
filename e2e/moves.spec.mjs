@@ -45,6 +45,34 @@ test('the review page stays still on a refresh', async ({ page, review }) => {
   }
 });
 
+test('the review page stays still when the diff takes long to load', async ({ page, review }) => {
+  await page.addInitScript(watchShifts);
+  await page.route('**/api/review', async (route) => {
+    await new Promise((go) => setTimeout(go, 1000));
+    await route.continue();
+  });
+  const reload = async () => {
+    await page.reload({ waitUntil: 'commit' });
+    await expect(page.getByRole('heading', { name: 'Loading the diff' }), 'a slow start is shown').toBeVisible();
+    await expect(page.locator('.file')).toHaveCount(2);
+    for (const part of ['#tab-comments', '#finish']) await expect(page.locator(part)).toBeVisible();
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => window.shifts)).toEqual([]);
+  };
+  await reload();
+
+  // With a thread from the last review there is more to show: its count, and what changed since.
+  await page.getByRole('button', { name: 'Comment on line 31', exact: true }).last().click();
+  await page.locator('.composer textarea').fill('Name the rate.');
+  await page.getByRole('button', { name: 'Add comment' }).click();
+  await page.locator('#finish').click();
+  await page.getByRole('button', { name: 'Submit review' }).click();
+  await page.getByRole('button', { name: 'Send now and close tab' }).click();
+  await review.nextRound({ 30: 'const total = 1;' }, []);
+  await expect(page.locator('#finish-count')).toBeVisible();
+  await reload();
+});
+
 test('the landing page stays still when the typefaces arrive, and on a refresh', async ({ page }) => {
   const server = await serveSite();
   try {
