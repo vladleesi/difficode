@@ -292,6 +292,9 @@ a:hover {
 :root:not([data-theme]) #theme {
   display: none; /* the switch needs JavaScript */
 }
+:root:not([data-theme]) .copy {
+  visibility: hidden; /* so does this, and the page must not move when it starts */
+}
 @media (min-width: 52rem) {
   .menu-button {
     display: none;

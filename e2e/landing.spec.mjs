@@ -207,3 +207,19 @@ for (const colorScheme of ['light', 'dark']) {
     expect(violations.flatMap((v) => v.nodes.map((n) => `${v.id}: ${n.target.join(' ')}`))).toEqual([]);
   });
 }
+
+test('the menu closes when a phone is turned, and buttons that need JavaScript are not shown without it', async ({ page, site, browser }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(site);
+  await page.locator('.menu-button').click();
+  await expect(page.locator('#menu')).toBeVisible();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect.poll(() => page.evaluate(() => document.getElementById('menu').matches(':popover-open'))).toBe(false);
+
+  const plain = await browser.newPage({ javaScriptEnabled: false });
+  await plain.goto(site);
+  await expect(plain.locator('.copy')).toHaveCount(3);
+  for (const copy of await plain.locator('.copy').all()) await expect(copy).toBeHidden();
+  await expect(plain.locator('#install-command')).toBeVisible();
+  await plain.close();
+});

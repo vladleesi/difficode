@@ -37,7 +37,7 @@ function bash() {
 }
 
 /** The part of the server that the page talks to. It runs in the browser, next to the code that writes the review. */
-const STAND_IN = `import { buildResult, formatMarkdown, normalizeReview } from './review.mjs';
+const STAND_IN = `import { buildResult, formatMarkdown, normalizeReview, overLimit } from './review.mjs';
 
 let phase = 'open';
 let sendAt = 0;
@@ -53,6 +53,8 @@ window.DifficodeDemo = {
   file: (path) => (FILES[path] ? later({ lines: FILES[path] }) : Promise.reject(new Error('No text for this file in the demo.'))),
   saveDraft: () => later({ ok: true }),
   submit(review) {
+    const tooLong = overLimit(review);
+    if (tooLong) return Promise.reject(new Error(tooLong));
     phase = 'submitted';
     sendAt = Date.now() + DATA.undoSeconds * 1000;
     markdown = formatMarkdown(buildResult(normalizeReview(review, DATA.model), DATA.model));
@@ -118,7 +120,7 @@ export async function buildDemo(outDir) {
     <meta property="og:description" content="${DESCRIPTION}">
     <meta property="og:image" content="https://vladleesi.dev/difficode/share.png">
     <meta name="twitter:card" content="summary_large_image">
-    <style>@media (max-width: 760px) { a.tag span { display: none; } }</style>`;
+    <style>@media (max-width: 760px) { a.tag span { display: none; } } @media (max-width: 359px) { .top a.tag { display: none; } }</style>`;
     const app = '<script src="app.js" defer></script>';
     const page = await readFile(path.join(ROOT, 'ui', 'index.html'), 'utf8');
     await writeFile(path.join(outDir, 'index.html'), swap(swap(page, '<title>difficode</title>', head), app, `<script src="demo.js" type="module"></script>\n    ${app}`));
