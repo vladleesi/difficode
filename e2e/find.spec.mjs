@@ -49,7 +49,7 @@ test('the search with a match passes the accessibility rules', async ({ page, re
   await page.getByRole('button', { name: 'Search the diff' }).click();
   await field(page).fill('TOTAL * 0.2');
   await expect.poll(() => current(page)).toEqual(['total * 0.2']);
-  expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
+  expect((await new AxeBuilder({ page }).setLegacyMode().analyze()).violations.map((v) => v.id)).toEqual([]);
 });
 
 test('a closed file opens for its match, and closes again when the search moves on', async ({ page, review }) => {
