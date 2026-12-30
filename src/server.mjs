@@ -362,7 +362,8 @@ export async function startServer({ model, readNewSide, rebasing = false, recoll
 function listen(server, port) {
   return new Promise((resolve, reject) => {
     const onError = (err) => {
-      if (err.code === 'EADDRINUSE' && port !== 0) {
+      // Windows keeps ranges of ports for itself and answers EACCES.
+      if (['EADDRINUSE', 'EACCES'].includes(err.code) && port !== 0) {
         port = 0;
         server.listen(0, '127.0.0.1');
       } else reject(err);

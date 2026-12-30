@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -232,6 +233,25 @@ test('a port that is taken is replaced by a free one', async () => {
     await server.close();
     other.close();
   }
+});
+
+test('a port the system refuses is replaced too, and another error is reported', async (t) => {
+  const { listen } = net.Server.prototype;
+  const refuse = (code) =>
+    t.mock.method(net.Server.prototype, 'listen', function (port, ...rest) {
+      if (port === 0) return listen.call(this, port, ...rest);
+      this.once('listening', rest.at(-1)); // as the real one does before it fails
+      process.nextTick(() => this.emit('error', Object.assign(new Error(code), { code })));
+      return this;
+    });
+  const options = { model, readNewSide: async () => null, agent: { summary: '', threads: [] }, store: openStore(path.join(dir, 'refused')), uiDir: UI_DIR, port: 7433, undoSeconds: 0 };
+  refuse('EACCES');
+  const server = await startServer(options);
+  assert.ok(server.port > 0 && server.port !== 7433);
+  assert.ok((await fetch(`http://127.0.0.1:${server.port}/api/ping`)).ok);
+  server.close();
+  refuse('EADDRNOTAVAIL');
+  await assert.rejects(startServer(options), /EADDRNOTAVAIL/);
 });
 
 test('a page that is opened gets the code as it is now, and an older tab cannot save over it', async () => {

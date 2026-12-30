@@ -17,7 +17,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ENTRY = path.join(HERE, '..', 'bin', 'difficode.mjs');
 const UI_DIR = path.join(HERE, '..', 'ui');
 
-export const EXIT = { ok: 0, nothing: 1, usage: 2, pending: 3, noSession: 4, interrupted: 130 };
+export const EXIT = { ok: 0, nothing: 1, usage: 2, pending: 3, noSession: 4, internal: 70, interrupted: 130 };
 
 const HELP = `difficode — review a change in the browser and hand the review back to your agent
 
@@ -42,7 +42,7 @@ Options
   --format <md|json>      Format of the printed review (default md)
   --undo <seconds>        How long a submitted review can be taken back (default 10)
   --context <lines>       Unchanged lines around each change (default 3)
-  --port <number>         Port on 127.0.0.1 (default 7433, a free one when it is taken)
+  --port <number>         Port on 127.0.0.1 (default 7433, another one when it is not free)
   --timeout <seconds>     wait: give up after this long (default 540, exit code 3)
   -h, --help              Show this help
   -v, --version           Show the version
@@ -51,6 +51,7 @@ Exit codes
   0 review printed    1 nothing to review    2 bad usage
   3 review still pending (wait timed out, or clean has to wait)
   4 no session, or it ended without a review
+  70 an error inside difficode
   130 cancelled with Ctrl+C
 
 The formats of --notes and --format json, and what stays the same between versions:
@@ -96,23 +97,25 @@ function alive(pid) {
   }
 }
 
-/** The open session of this repository, after confirming the pid still is that session. Null when there is none. */
-async function openSession(store) {
-  const session = await store.readJson('session.json');
-  if (!session || session.state !== 'open' || !alive(session.pid)) return null;
+/**
+ * Asks a stored session whether it is still there. After a restart its pid can belong to another program, so only
+ * its own answer counts. 'unknown' is a session too busy to answer in time.
+ */
+async function probe(session) {
+  if (session?.state !== 'open' || !alive(session.pid)) return 'gone';
   try {
     const res = await fetch(`http://127.0.0.1:${session.port}/api/ping`, { signal: AbortSignal.timeout(1000) });
     const ping = await res.json();
-    return ping.app === 'difficode' && ping.id === session.id ? session : null;
-  } catch {
-    return null;
+    return ping.app === 'difficode' && ping.id === session.id ? 'open' : 'gone';
+  } catch (err) {
+    return err.name === 'TimeoutError' ? 'unknown' : 'gone';
   }
 }
 
 /** Ends an earlier session for this repository. */
 async function stopSession(store) {
-  const session = await openSession(store);
-  if (!session) return false;
+  const session = await store.readJson('session.json');
+  if ((await probe(session)) !== 'open') return false;
   process.kill(session.pid, 'SIGTERM');
   for (let i = 0; i < 40 && alive(session.pid); i++) await sleep(50);
   await store.write('session.json', { ...session, state: 'stopped' });
@@ -223,7 +226,7 @@ async function review(argv, values, positionals) {
   if (positionals.length > 1) throw new UsageError(`Expected one revision or range, got: ${positionals.join(' ')}`);
   if (!['md', 'json'].includes(values.format)) throw new UsageError('--format must be md or json.');
   const undoSeconds = number(values.undo, 'undo', { min: 0, max: 600 });
-  const port = number(values.port, 'port', { min: 0, max: 65535 });
+  const port = Math.round(number(values.port, 'port', { min: 0, max: 65535 }));
   const context = Math.round(number(values.context, 'context', { min: 0, max: 200 }));
 
   const recollect = () => collect(process.cwd(), { staged: values.staged, target: positionals[0], context });
@@ -319,6 +322,8 @@ async function wait(values) {
   const store = openStore(await findGitDir(process.cwd()));
   const deadline = Date.now() + timeout * 1000;
   let url = '';
+  const first = await store.readJson('session.json');
+  const lost = (await probe(first)) === 'gone';
   for (;;) {
     const session = await store.readJson('session.json');
     if (!session) {
@@ -327,7 +332,7 @@ async function wait(values) {
     }
     url = session.url;
     if (session.state === 'sent') return printStored(store, values.format);
-    if (session.state === 'stopped' || !alive(session.pid)) {
+    if (session.state === 'stopped' || !alive(session.pid) || (lost && session.id === first?.id)) {
       log('the session ended without a review. Start a new one with `difficode --detach`.');
       return EXIT.noSession;
     }
@@ -349,8 +354,8 @@ async function stop() {
 /** Deletes what difficode stored for this repository. What the reviewer wrote and nobody settled stays. */
 async function clean() {
   const store = openStore(await findGitDir(process.cwd()));
-  const session = await openSession(store);
-  if (session) {
+  const session = await store.readJson('session.json');
+  if ((await probe(session)) !== 'gone') {
     log(`a review is still open at ${session.url}`);
     log('nothing was deleted. Wait for the review, or end it with `difficode stop`.');
     return EXIT.pending;

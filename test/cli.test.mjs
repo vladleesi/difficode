@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { access, chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -292,6 +293,86 @@ test('a session whose process died counts as ended', async () => {
   assert.equal(waited.code, 4);
   assert.match(waited.stderr, /ended without a review/);
   assert.equal((await cli(repo, 'stop')).code, 4);
+});
+
+test('a session whose pid belongs to another program now counts as ended', async () => {
+  const repo = await makeRepo('restarted');
+  const dir = path.join(repo, '.git', 'difficode');
+  await mkdir(dir, { recursive: true });
+  // This test is that other program: it is alive, and it is no session.
+  await writeFile(path.join(dir, 'session.json'), JSON.stringify({ id: 'x', pid: process.pid, port: 1, url: 'http://127.0.0.1:1/open/x', state: 'open' }));
+  assert.equal((await cli(repo, 'wait', '--timeout', '1')).code, 4);
+  assert.equal((await cli(repo, 'stop')).code, 4);
+  assert.equal((await cli(repo, 'clean')).code, 0);
+});
+
+/** Stores a session that belongs to this test, and answers its ping with `onPing`. */
+async function fakeSession(t, name, onPing) {
+  const repo = await makeRepo(name);
+  const dir = path.join(repo, '.git', 'difficode');
+  await mkdir(path.join(dir, 'seen'), { recursive: true });
+  const server = http.createServer((req, res) => onPing(res, dir, session));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const { port } = server.address();
+  const session = { id: 'x', pid: process.pid, port, url: `http://127.0.0.1:${port}/open/x`, state: 'open' };
+  await writeFile(path.join(dir, 'session.json'), JSON.stringify(session));
+  await writeFile(path.join(dir, 'draft.json'), '{}');
+  return { repo, dir, url: session.url };
+}
+
+test('a session that is too busy to answer is left alone', async (t) => {
+  const { repo, dir, url } = await fakeSession(t, 'busy', () => {});
+  const stored = (await readdir(dir)).sort();
+  const cleaned = await cli(repo, 'clean');
+  assert.equal(cleaned.code, 3);
+  assert.ok(cleaned.stderr.includes(url), cleaned.stderr);
+  assert.deepEqual((await readdir(dir)).sort(), stored, 'nothing is deleted');
+
+  const waited = await cli(repo, 'wait', '--timeout', '0');
+  assert.equal(waited.code, 3, 'it may still send its review');
+  // This test is the process of that session, so it would not get here if it had been stopped.
+  assert.equal((await cli(repo, 'stop')).code, 4);
+});
+
+test('another program on the port of an old session is not taken for it', async (t) => {
+  for (const [name, answer] of [['other-session', '{"app":"difficode","id":"y"}'], ['other-app', '<p>Hello</p>']]) {
+    const { repo } = await fakeSession(t, name, (res) => res.end(answer));
+    assert.equal((await cli(repo, 'wait', '--timeout', '1')).code, 4, name);
+    assert.equal((await cli(repo, 'stop')).code, 4, name);
+    assert.equal((await cli(repo, 'clean')).code, 0, name);
+  }
+});
+
+test('a review sent just when wait looks for its session is still printed', async (t) => {
+  const { repo } = await fakeSession(t, 'just-sent', async (res, dir, session) => {
+    await writeFile(path.join(dir, 'review.md'), '# Code review: approved\n');
+    await writeFile(path.join(dir, 'session.json'), JSON.stringify({ ...session, state: 'sent' }));
+    res.destroy();
+  });
+  const waited = await cli(repo, 'wait');
+  assert.deepEqual([waited.code, waited.stdout], [0, '# Code review: approved\n']);
+});
+
+test('an error nobody expected has its own exit code and its details', async () => {
+  const repo = await makeRepo('unexpected');
+  await writeFile(path.join(repo, '.git', 'difficode'), 'a file where the directory belongs');
+  const failed = await cli(repo, '--detach');
+  assert.equal(failed.code, 70);
+  assert.match(failed.stderr, /^difficode: unexpected error: .*EEXIST/);
+});
+
+test('a port the system refuses, or one that is no whole number, does not stop the review', async () => {
+  const repo = await makeRepo('ports');
+  for (const port of ['1', '7433.4']) {
+    const run = start(repo, '--port', port);
+    await linkFrom(run);
+    run.child.kill();
+    await run.done;
+  }
 });
 
 test('--open hands the link to the system, and a missing opener is only a note', { skip: process.platform === 'win32' }, async () => {

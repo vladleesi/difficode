@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readlink, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -104,4 +104,52 @@ test('files come in the order of the file tree: folders first, then files', () =
   assert.deepEqual([...tree].reverse().sort(treeOrder), tree);
   assert.deepEqual([...tree].sort().sort(treeOrder), tree);
   assert.equal(treeOrder('a/b', 'a/b'), 0);
+});
+
+test('reading a change leaves the index alone, so it cannot get in the way of a commit', async () => {
+  const index = path.join(repo, '.git', 'index');
+  await utimes(path.join(repo, '.gitignore'), new Date(), new Date(2020, 1, 1)); // git would save the new time
+  const before = await readFile(index);
+  const { model } = await collect(repo);
+  assert.ok((await readFile(index)).equals(before));
+  assert.ok(!model.files.some((f) => f.path === '.gitignore'), 'a new time alone is no change');
+});
+
+test('files that are too large or no text are listed without their content', async (t) => {
+  t.after(() => rm(path.join(repo, 'large.txt'), { force: true }));
+  await write('large.txt', 'x'.repeat(1024 * 1024 + 1));
+  const { model, readNewSide } = await collect(repo);
+  const large = model.files.find((f) => f.path === 'large.txt');
+  assert.deepEqual([large.tooLarge, large.hunks], [true, []]);
+  assert.equal(await readNewSide('large.txt'), null);
+});
+
+test('a changed submodule is one file, whatever git is told to print for it', async (t) => {
+  const inner = path.join(repo, 'inner');
+  t.after(() => rm(inner, { recursive: true, force: true, maxRetries: 10 }));
+  const commit = () => git('-C', inner, 'commit', '-q', '--allow-empty', '-m', 'inside');
+  git('init', '-q', inner);
+  commit();
+  git('-c', 'advice.addEmbeddedRepo=false', 'add', 'inner');
+  git('commit', '-q', '-m', 'with a submodule');
+  commit();
+  for (const format of ['log', 'diff', 'short']) {
+    git('config', 'diff.submodule', format);
+    const file = (await collect(repo)).model.files.find((f) => f.path === 'inner');
+    assert.match(file?.hunks[0].rows[1].s ?? '', /^Subproject commit /, format);
+  }
+});
+
+test('a repository without commits is compared with an empty tree, also with SHA-256', async (t) => {
+  for (const format of ['sha1', 'sha256']) {
+    const fresh = path.join(repo, `fresh-${format}`);
+    t.after(() => rm(fresh, { recursive: true, force: true, maxRetries: 10 }));
+    git('init', '-q', `--object-format=${format}`, fresh);
+    await writeFile(path.join(fresh, 'a.txt'), 'one\n');
+    git('-C', fresh, 'add', 'a.txt');
+    for (const staged of [false, true]) {
+      const { model } = await collect(fresh, { staged });
+      assert.deepEqual([model.compare.from, model.files.map((f) => f.path)], ['empty tree', ['a.txt']], format);
+    }
+  }
 });

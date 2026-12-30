@@ -7,16 +7,20 @@ import path from 'node:path';
 import { parseDiff } from './diff.mjs';
 
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+const EMPTY_TREE_SHA256 = '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321';
 const MAX_TEXT_BYTES = 1024 * 1024;
 const MAX_PATCH_BYTES = 256 * 1024 * 1024;
 
 export class GitError extends Error {}
 
+// Without the last one `git diff` locks the index to save the times of files, and an agent's commit can fail on that lock.
+const CONFIG = ['core.quotepath=off', 'color.ui=never', 'diff.autoRefreshIndex=false'].flatMap((value) => ['-c', value]);
+
 export function git(cwd, args, { okCodes = [0] } = {}) {
   return new Promise((resolve, reject) => {
     execFile(
       'git',
-      ['-c', 'core.quotepath=off', '-c', 'color.ui=never', ...args],
+      [...CONFIG, ...args],
       { cwd, maxBuffer: MAX_PATCH_BYTES, encoding: 'utf8', windowsHide: true },
       (err, stdout, stderr) => {
         if (err && err.code === 'ENOENT') return reject(new GitError('git is not installed or not on PATH.'));
@@ -63,6 +67,9 @@ export async function collect(cwd, spec = {}) {
   const root = path.resolve(top);
   const gitDir = path.resolve(await git(root, ['rev-parse', '--absolute-git-dir']).then((s) => s.trim()));
   const hasHead = (await tryGit(root, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !== null;
+  // An old git does not know the question, and only SHA-1.
+  const emptyTree = async () =>
+    (await tryGit(root, ['rev-parse', '--show-object-format'])) === 'sha256' ? EMPTY_TREE_SHA256 : EMPTY_TREE;
   const branch =
     (await tryGit(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'])) ||
     (await tryGit(root, ['rev-parse', '--short', 'HEAD'])) ||
@@ -79,6 +86,7 @@ export async function collect(cwd, spec = {}) {
     '--no-textconv',
     '--src-prefix=a/',
     '--dst-prefix=b/',
+    '--submodule=short',
     '-M',
     `--unified=${context}`,
   ];
@@ -91,7 +99,7 @@ export async function collect(cwd, spec = {}) {
 
   if (spec.staged) {
     if (spec.target) throw new GitError('--staged reviews the index against HEAD and takes no revision.');
-    base = hasHead ? 'HEAD' : EMPTY_TREE;
+    base = hasHead ? 'HEAD' : await emptyTree();
     diffArgs.push('--cached', base);
     newSide = 'index';
     compare = { from: hasHead ? 'HEAD' : 'empty tree', to: 'staged changes' };
@@ -112,7 +120,7 @@ export async function collect(cwd, spec = {}) {
     compare = { from, to };
   } else {
     if (spec.target) base = await resolveCommit(root, spec.target);
-    else base = hasHead ? 'HEAD' : EMPTY_TREE;
+    else base = hasHead ? 'HEAD' : await emptyTree();
     diffArgs.push(base);
     newSide = 'worktree';
     includeUntracked = true;

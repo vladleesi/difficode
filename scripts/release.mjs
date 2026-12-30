@@ -57,7 +57,10 @@ async function main(checkOnly) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  main(process.argv.includes('--check')).catch((err) => {
+  const args = process.argv.slice(2);
+  const known = args.every((arg) => arg === '--check');
+  const done = known ? main(args.length > 0) : Promise.reject(new Error(`unknown option: ${args.join(' ')}. Only --check exists.`));
+  done.catch((err) => {
     console.error(`release: ${err.message}`);
     process.exitCode = 1;
   });

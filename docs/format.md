@@ -109,4 +109,5 @@ The review, and the link with `--detach`, go to stdout. Everything else goes to 
 | 2 | Wrong usage, or not a git repository |
 | 3 | The review is still open: `wait` ran out of time, or `clean` deleted nothing. Run it again later |
 | 4 | There is no session, or it ended without a review |
+| 70 | An error inside difficode. The details are on stderr |
 | 130 | Cancelled with Ctrl+C |
