@@ -277,14 +277,12 @@ const scenes = {
 /** Writes the three formats and the poster, and the times the landing page names. */
 async function encode([terminal, web, fix]) {
   const frames = [...terminal, ...web, ...fix];
-  // The browser window fades in and out. Only these frames are large without losses.
-  const fading = new Set([...terminal.slice(-52, -36), ...fix.slice(0, 14)]);
   let done = 0;
+  // Lossless only, not even near-lossless: a frame stores only what changed since the last one, so their errors would stay on screen.
   const webp = frames.flatMap((one) => {
     const from = Math.round((done * 1000) / FPS);
     done += one[1];
-    const quality = fading.has(one) ? ['-lossy', '-m', '4', '-q', '62'] : ['-lossless', '-m', '4', '-q', '75'];
-    return [...quality, '-d', String(Math.round((done * 1000) / FPS) - from), one[0]];
+    return ['-lossless', '-m', '4', '-q', '75', '-d', String(Math.round((done * 1000) / FPS) - from), one[0]];
   });
   const list = path.join(tmp, 'frames.txt');
   const entries = frames.map(([file, count]) => `file '${file}'\nduration ${(count / FPS).toFixed(6)}`);
