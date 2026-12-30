@@ -12,7 +12,7 @@ Versions follow [Semantic Versioning](https://semver.org).
   `AGENTS.md` says so too.
 - Opening or reloading the link shows the code as it is now. Before, it showed the code from when the review started
   and offered the new one a few seconds later. The notice still comes when the code changes while you read.
-- The tabs above the file list no longer jump when the diff takes long to load.
+- Tabs and buttons no longer jump when the diff takes long to load.
 - When another tab went on to newer code, a tab with the older code says so and no longer saves over it.
 
 ## 0.5.0
