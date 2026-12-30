@@ -1,6 +1,6 @@
 // Session state under <git dir>/difficode, so it never shows up in the working tree or in a diff.
 
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 // Windows refuses to replace a file while another process, such as `difficode wait`, is reading it.
@@ -47,6 +47,14 @@ export function openStore(gitDir) {
     },
     async remove(name) {
       await rm(at(name), { force: true });
+    },
+    /** Deletes everything but the names in `keep`, and the directory too when nothing is kept. False when there was nothing. */
+    async clear(keep = []) {
+      const names = (await readdir(dir).catch(() => [])).filter((name) => !keep.includes(name));
+      const options = { recursive: true, force: true, maxRetries: 10 };
+      for (const name of names) await rm(at(name), options);
+      if (!keep.length) await rm(dir, options);
+      return names.length > 0;
     },
   };
 }

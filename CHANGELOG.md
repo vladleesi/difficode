@@ -2,6 +2,18 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.6.0
+
+- `difficode clean` deletes the stored review and the copies of the reviewed files in `.git/difficode/`. Open threads
+  and a review you have not sent are kept, and it does nothing while a review is open. To review against a branch
+  named `clean`, write `heads/clean`.
+- An approval without open threads tells the agent to run it after the commit, or after the merge when a whole branch
+  was reviewed. Until then, "Since last review" still works if the agent changes something more. The text for
+  `AGENTS.md` says so too.
+- Opening or reloading the link shows the code as it is now. Before, it showed the code from when the review started
+  and offered the new one a few seconds later. The notice still comes when the code changes while you read.
+- When another tab went on to newer code, a tab with the older code says so and no longer saves over it.
+
 ## 0.5.0
 
 - `Ctrl F` (`⌘F` on a Mac) searches the whole diff, its file names and its comments. It also looks into files that are

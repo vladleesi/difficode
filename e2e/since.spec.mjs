@@ -100,3 +100,30 @@ test('code that changes during the review is announced and loaded with the comme
   await notice.getByRole('button', { name: 'Later' }).click();
   await expect(notice).toBeEmpty();
 });
+
+test('opening the page again shows the latest code at once, and an older tab cannot save over it', async ({ page, review }) => {
+  const saved = page.waitForResponse((r) => r.url().endsWith('/api/draft') && r.ok());
+  await comment(page, 31, 'Name the rate.');
+  await saved;
+  const older = page;
+  const newer = await page.context().newPage();
+  await review.edit({ 29: 'const early = 1;\nconst n29 = 29;', ...FIRST });
+  await newer.goto(new URL('/', older.url()).href);
+  await expect(file(newer, 'app.js')).toContainText('const early = 1;');
+  await expect(newer.locator('tr:has(+ .trow .thread)', { hasText: 'const tax' }), 'the comment follows its line').toHaveCount(1);
+  await newer.waitForResponse(/api\/changed/);
+  await expect(newer.locator('#code-changed')).toBeEmpty();
+
+  await older.bringToFront();
+  const notice = older.locator('#code-changed');
+  await expect(notice).toContainText('Newer code was loaded in another tab.', { timeout: 10_000 });
+  review.expectError(/409/);
+  await file(older, 'new.js').getByLabel('Viewed').check();
+  await expect(older.locator('#banner')).toContainText('Changes are not being saved: Newer code was loaded in another tab.');
+  await notice.getByRole('button', { name: 'Load new code' }).click();
+  await expect(notice).toContainText('Your last changes in this tab are not saved. Loading drops them.');
+  await notice.getByRole('button', { name: 'Load anyway' }).click();
+  await expect(file(older, 'app.js')).toContainText('const early = 1;');
+  await expect(older.locator('.thread', { hasText: 'Name the rate.' })).toBeVisible();
+  await expect(notice).toBeEmpty();
+});

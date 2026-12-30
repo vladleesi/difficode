@@ -37,8 +37,8 @@ difficode --staged       # staged changes
 - **Tick Viewed** as you go. Files that don't change stay ticked in the next round.
 - **Look again** after the fixes. Threads you left open come back with your agent's answers,
   and "Since last review" shows only what is new.
-- **Keep reading** while your agent works. The page says when the code has changed, and loads it
-  when you ask.
+- **Keep reading** while your agent works. The link always opens the latest code. When it changes
+  while you read, the page says so and loads it when you ask.
 - **Changed your mind?** You have 10 seconds to undo after you submit, or send it
   right away and close the tab.
 - **Search** the whole diff with `Ctrl F` or `⌘F`, also the files the browser's own search misses.
@@ -55,7 +55,9 @@ background. End your message with a short report and the link, so I can open it.
 commands in the background, send me the link in a message before you wait. If `difficode wait`
 exits with code 3, run it again. When the review arrives, act on it: "approved" means continue,
 "changes requested" means fix every open thread first, and "comments only" means answer the
-questions before changing code.
+questions before changing code. If you change anything after an approval, open another review
+before the commit. Run `difficode clean` only after the approved change is committed, or merged if
+I reviewed a whole branch.
 ```
 
 Using [agent-guidelines](https://github.com/vladleesi/agent-guidelines) 4.14.1 or newer? It is
@@ -69,8 +71,12 @@ The review comes back as Markdown, with the code next to every comment, or as JS
 ## It stays on your machine
 
 The server listens on 127.0.0.1 only, and each link works for one session. Drafts, the last review
-and a copy of the reviewed files live in `.git/difficode/`. difficode never touches your files,
-index or history, and has no dependencies to audit.
+and a copy of the reviewed files live in `.git/difficode/`. difficode never touches your files, index
+or history, and has no dependencies to audit.
+
+The copies let your next review show only what is new, so they stay until the work is committed, or
+merged if you review a whole branch. Your agent then runs `difficode clean`, or you do. Threads you
+left open are kept. After it, the next review shows its whole change again.
 
 ## Work on difficode
 

@@ -234,6 +234,46 @@ test('a port that is taken is replaced by a free one', async () => {
   }
 });
 
+test('a page that is opened gets the code as it is now, and an older tab cannot save over it', async () => {
+  const state = (hash, lines) => ({
+    model: { ...model, hash, files: lines ? [{ path: 'a.kt', hash, status: 'added', hunks: [{ oldStart: 1, oldLines: 0, newStart: 1, newLines: lines.length, rows: lines.map((s, i) => ({ t: 'add', n: i + 1, s })) }] }] : [] },
+    readNewSide: async () => lines,
+  });
+  let now = state('h1', ['one', 'two']);
+  const store = openStore(path.join(dir, 'fresh'));
+  const server = await startServer({ ...now, recollect: async () => now ?? Promise.reject(new Error('busy')), agent: { summary: '', threads: [] }, store, uiDir: UI_DIR, port: 0, undoSeconds: 60 });
+  const request = (method, url, body) =>
+    fetch(`http://127.0.0.1:${server.port}${url}`, { method, headers: { Cookie: server.cookie, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+  const open = async () => (await request('GET', '/api/review')).json();
+  const at = { side: 'new', line: 2 };
+  const threads = [{ id: 't1', path: 'a.kt', start: at, end: at, quote: [{ t: 'add', s: 'two' }], comments: [{ id: 'c1', author: 'you', body: 'Why?', at: 1 }] }];
+  try {
+    assert.equal((await request('PUT', '/api/draft', { hash: 'h1', threads })).status, 200);
+    now = state('h2', ['zero', 'one', 'two']);
+    for (const page of await Promise.all([open(), open()])) assert.deepEqual([page.model.hash, page.draft.threads[0].end.line], ['h2', 3]);
+    assert.deepEqual(await (await request('GET', '/api/changed')).json(), { files: [], empty: false, hash: 'h2' });
+
+    for (const [method, url] of [['PUT', '/api/draft'], ['POST', '/api/submit']]) {
+      const refused = await request(method, url, { hash: 'h1', verdict: 'approve', threads: [] });
+      assert.equal(refused.status, 409, url);
+      assert.match((await refused.json()).error, /Newer code was loaded in another tab/);
+    }
+    assert.equal((await open()).draft.threads[0].end.line, 3, 'nothing was saved over it');
+
+    for (const other of [null, state('h3', null), { ...state('h3', ['x']), rebasing: true }]) {
+      now = other;
+      assert.equal((await open()).model.hash, 'h2', 'without new code to show, the page still opens');
+    }
+    now = state('h2', ['zero', 'one', 'two']);
+    assert.equal((await request('POST', '/api/submit', { hash: 'h2', verdict: 'approve', threads: [] })).status, 200);
+    now = state('h4', ['four']);
+    assert.equal((await open()).model.hash, 'h2', 'a submitted review stays what it was');
+  } finally {
+    server.close();
+    await server.closed;
+  }
+});
+
 test('the page can ask what changed meanwhile, and load it with its comments in place', async () => {
   const file = (path, hash, lines) => ({ path, hash, status: 'added', hunks: [{ oldStart: 1, oldLines: 0, newStart: 1, newLines: lines.length, rows: lines.map((s, i) => ({ t: 'add', n: i + 1, s })) }] });
   const state = (hash, lines) => ({ model: { ...model, hash, files: lines ? [file('a.kt', hash, lines)] : [] }, readNewSide: async () => lines });
@@ -244,26 +284,26 @@ test('the page can ask what changed meanwhile, and load it with its comments in 
     fetch(`http://127.0.0.1:${server.port}${url}`, { method, headers: { Cookie: server.cookie, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
   const changed = async () => (await request('GET', '/api/changed')).json();
   try {
-    assert.deepEqual(await changed(), { files: [], empty: false });
+    assert.deepEqual(await changed(), { files: [], empty: false, hash: 'h1' });
     const at = { side: 'new', line: 2 };
     const thread = { id: 't1', path: 'a.kt', start: at, end: at, quote: [{ t: 'add', s: 'two' }], comments: [{ id: 'c1', author: 'you', body: 'Why?', at: 1 }] };
     await request('PUT', '/api/draft', { verdict: null, viewed: ['a.kt'], threads: [thread] });
 
     now = state('h2', ['zero', 'one', 'two']);
-    assert.deepEqual(await changed(), { files: ['a.kt'], empty: false });
+    assert.deepEqual(await changed(), { files: ['a.kt'], empty: false, hash: 'h1' });
     assert.equal((await request('POST', '/api/refresh', {})).status, 200);
     const { model: fresh, draft } = await (await request('GET', '/api/review')).json();
     assert.deepEqual([fresh.hash, draft.viewed, draft.threads[0].end.line], ['h2', [], 3]);
-    assert.deepEqual(await changed(), { files: [], empty: false });
+    assert.deepEqual(await changed(), { files: [], empty: false, hash: 'h2' });
 
     now = null;
-    assert.deepEqual(await changed(), { files: [], empty: false }, 'git being busy is not a change');
+    assert.deepEqual(await changed(), { files: [], empty: false, hash: 'h2' }, 'git being busy is not a change');
     now = { ...state('h3', null), rebasing: true };
-    assert.deepEqual(await changed(), { files: [], empty: false }, 'neither is a rebase on its way');
+    assert.deepEqual(await changed(), { files: [], empty: false, hash: 'h2' }, 'neither is a rebase on its way');
     const refused = await request('POST', '/api/refresh', {});
     assert.deepEqual([refused.status, (await refused.json()).error], [409, 'A rebase is in progress. Try again when it is done.']);
     now = state('h3', null);
-    assert.deepEqual(await changed(), { files: ['a.kt'], empty: true });
+    assert.deepEqual(await changed(), { files: ['a.kt'], empty: true, hash: 'h2' });
     assert.equal((await request('POST', '/api/refresh', {})).status, 409);
     assert.equal((await (await request('GET', '/api/review')).json()).model.hash, 'h2', 'the review stays as it was');
     await request('POST', '/api/submit', { verdict: 'approve', threads: [] });

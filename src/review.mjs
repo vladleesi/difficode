@@ -252,6 +252,20 @@ export function formatMarkdown(result) {
       'with `--notes <file>`.',
       '',
     );
+  } else if (result.verdict === 'approve') {
+    // Commits end a review of uncommitted changes. A review of a branch goes on until the merge.
+    const { from, to } = result.compare;
+    const uncommitted = ['HEAD', 'empty tree'].includes(from) && ['working tree', 'staged changes'].includes(to);
+    const [end, done] = uncommitted ? ['commit', 'committed'] : ['merge', 'merged'];
+    out.push(
+      `## Until the ${end}`,
+      '',
+      `If you change anything before the ${end}, open another review. The reviewer can then look at the new changes only.`,
+      '',
+      `Once the work is ${done}, and not before, run \`difficode clean\`. It deletes the stored review and difficode's`,
+      'copies of the reviewed files, never the files of the project.',
+      '',
+    );
   }
   return out.join('\n').replace(/\n+$/, '\n');
 }
