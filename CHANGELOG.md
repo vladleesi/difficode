@@ -4,21 +4,29 @@ Versions follow [Semantic Versioning](https://semver.org).
 
 ## 1.0.1
 
-There is no 1.0.0 on npm. Its release was stopped by a check, and everything in it is here.
+The review itself is the same as in 1.0.0. This version makes it easier to start with.
+
+- [The review page can be tried](https://vladleesi.dev/difficode/demo/) on the website with a sample change, without an
+  install.
+- A skill teaches your agent to ask for a review: `npx skills add vladleesi/difficode`. There are
+  [guides](docs/agents.md) for Claude Code, Codex and OpenCode.
+- The README and the website start with `npx difficode`, which needs no install.
+- [How difficode compares](docs/compare.md) with similar tools.
+- On the website, the menu closes when a phone is turned, and buttons that need JavaScript are not shown without it.
+
+## 1.0.0
 
 From this version on, the options, the exit codes and the formats in [docs/format.md](docs/format.md) stay compatible
 until the next major version.
 
-- `npx difficode` works without an install, and its hints then say `npx difficode wait` and so on. Without uncommitted
-  changes, it says how to look at the last commit.
-- A skill teaches your agent to ask for a review: `npx skills add vladleesi/difficode`. There are
-  [guides](docs/agents.md) for Claude Code, Codex and OpenCode.
-- When a sandbox stops difficode, as the one of Codex does, it says what is missing and how to allow it, instead of
-  printing a stack trace.
+- When it runs through `npx`, difficode's hints say `npx difficode wait` and so on. Without uncommitted changes, it says
+  how to look at the last commit.
+- When a sandbox stops difficode, as the one of Codex does, it says what is missing and [how to allow it](docs/agents.md),
+  instead of printing a stack trace. A sandbox that blocks connections no longer makes `difficode wait` report an open
+  review as ended.
 - After an approval with open threads, the review no longer asks the agent for another round. It says when to run
   `difficode clean`, as after every approval, and that notes without a reply do not come back.
 - When a new review replaces one that is still open, difficode says that the old link no longer works.
-- [The review page can be tried](https://vladleesi.dev/difficode/demo/) on the website with a sample change.
 - An open review page no longer gets in the way of your agent's `git add` or `git commit`. Its check for new code could
   hold git's lock for a moment, and the command then failed with `index.lock: File exists`.
 - A changed submodule is shown with any `diff.submodule` setting. With `log` it was missing.
