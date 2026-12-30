@@ -70,3 +70,24 @@ test('the landing page stays still when the typefaces arrive, and on a refresh',
     server.close();
   }
 });
+
+test('the recording takes the same space before and after the script has run', async ({ browser }) => {
+  const server = await serveSite();
+  const box = async (viewport, javaScriptEnabled) => {
+    const context = await browser.newContext({ viewport, javaScriptEnabled });
+    const page = await context.newPage();
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await expect(page.locator('#play')).toBeVisible({ visible: javaScriptEnabled });
+    const boxes = [await page.locator('.player').boundingBox(), await page.locator('.screen').boundingBox()];
+    await context.close();
+    return boxes;
+  };
+  try {
+    for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 844 }]) {
+      expect(await box(viewport, true), `${viewport.width} wide`).toEqual(await box(viewport, false));
+    }
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});

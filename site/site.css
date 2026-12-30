@@ -522,9 +522,13 @@ h3 {
   display: flex;
   justify-self: end;
 }
-.player-buttons[hidden],
 .player [hidden] {
   display: none;
+}
+/* Keeps its place until site.js shows it, so that the recording does not move. */
+.player .player-buttons[hidden] {
+  display: flex;
+  visibility: hidden;
 }
 /* A round 36px button in a 44px target. */
 .player-buttons button {

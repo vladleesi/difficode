@@ -12,6 +12,7 @@ Versions follow [Semantic Versioning](https://semver.org).
 - Approving with open threads keeps them open, without blocking the agent. Resolve a thread to close it.
 - Threads of another branch wait until you review that branch again.
 - Comments the agent already got can no longer be edited or deleted. Reply or resolve instead.
+- The recording on the landing page no longer jumps a little while the page opens.
 
 ## 0.2.1
 
