@@ -84,7 +84,9 @@ What an agent or a script can rely on: the review as JSON, the notes it can send
 | `side` | `new` (default), or `old` for a removed line |
 | `thread` | The `id` of the thread this answers. The other fields are then ignored |
 
-An entry that fits nowhere is not lost: it is shown as a general note, and difficode says so on stderr.
+A field with `null` counts as left out. An entry that fits nowhere is not lost: it is shown as a general note, or on the
+whole file when only its lines do not fit, and difficode says so on stderr. A `body` can have 20,000 characters, and the
+rest is cut.
 
 ## Cleaning up
 
@@ -107,7 +109,7 @@ The review, and the link with `--detach`, go to stdout. Everything else goes to 
 | 0 | The review was printed. With `--detach`: the session is running. With `clean`: nothing is left to delete |
 | 1 | There is nothing to review |
 | 2 | Wrong usage, or not a git repository |
-| 3 | The review is still open: `wait` ran out of time, or `clean` deleted nothing. Run it again later |
+| 3 | The review is still open: `wait` ran out of time, `clean` deleted nothing, or `stop` got no answer. Run it again later |
 | 4 | There is no session, or it ended without a review |
 | 70 | An error inside difficode. The details are on stderr |
 | 130 | Cancelled with Ctrl+C |

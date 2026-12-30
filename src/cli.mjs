@@ -3,15 +3,17 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, openSync } from 'node:fs';
-import { access, appendFile, constants, mkdir, readFile, stat } from 'node:fs/promises';
+import { access, appendFile, constants, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import http from 'node:http';
 import path from 'node:path';
+import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { collect, findGitDir, GitError, hasParent } from './git.mjs';
 import { threadsFromNotes } from './review.mjs';
 import { hasOpenWork, isAnswered, isCarried, reconcileDraft } from './rounds.mjs';
 import { startServer } from './server.mjs';
-import { openStore } from './store.mjs';
+import { alive, openStore, SET_ASIDE } from './store.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ENTRY = path.join(HERE, '..', 'bin', 'difficode.mjs');
@@ -79,6 +81,14 @@ const OPTIONS = {
   child: { type: 'string' },
 };
 
+/** Browsers refuse these ports, whatever listens there: https://fetch.spec.whatwg.org/#port-blocking */
+const BLOCKED_PORTS = new Set([
+  1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123,
+  135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995,
+  1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+]);
+const MAX_SUMMARY = 20_000;
+
 class UsageError extends Error {}
 
 /** The system refused something difficode cannot work without. Agents often run commands in a sandbox that does this. */
@@ -96,12 +106,25 @@ async function allowed(work, what) {
 
 /** Makes the folder of the store and writes to it, because in a sandbox it can exist and still be read-only. */
 async function prepare(store) {
-  const log = store.path('server.log');
-  await allowed(mkdir(store.dir, { recursive: true }).then(() => appendFile(log, '')), `write to ${store.dir}`);
+  const trial = store.path(`.trial.${process.pid}`);
+  const write = async () => {
+    await mkdir(store.dir, { recursive: true });
+    await writeFile(trial, '');
+    await rm(trial, { force: true });
+    await appendFile(store.path('server.log'), '');
+  };
+  await allowed(write(), `write to ${store.dir}`);
+  await rescueDraft(store);
+}
+
+/** A draft can hold words of the reviewer, so one that cannot be read is not treated as if there were none. */
+async function rescueDraft(store) {
+  const name = await allowed(store.setAsideDamaged(), `read ${store.path('draft.json')}`);
+  if (name) log(`the stored comments are damaged and could not be read. The file is kept as ${store.path(name)}.`);
 }
 
 function number(value, name, { min, max }) {
-  const n = Number(value);
+  const n = value.trim() === '' ? NaN : Number(value);
   if (!Number.isFinite(n) || n < min || n > max) {
     throw new UsageError(`--${name} must be a number from ${min} to ${max}, got "${value}".`);
   }
@@ -111,13 +134,20 @@ function number(value, name, { min, max }) {
 const log = (line) => process.stderr.write(`difficode: ${line}\n`);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function alive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err.code === 'EPERM';
-  }
+/** What answers on this port. Not with `fetch`, which can be told to use a proxy and refuses some ports. */
+function ping(port) {
+  return new Promise((resolve, reject) => {
+    const req = http.get({ host: '127.0.0.1', port, path: '/api/ping', agent: new http.Agent() }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => (body += chunk));
+      res.on('error', reject);
+      res.on('end', () => resolve(body));
+    });
+    const timer = setTimeout(() => req.destroy(Object.assign(new Error('no answer in time'), { code: 'ETIMEDOUT' })), 1000);
+    req.on('error', reject);
+    req.on('close', () => clearTimeout(timer));
+  });
 }
 
 /**
@@ -127,22 +157,40 @@ function alive(pid) {
 async function probe(session) {
   if (session?.state !== 'open' || !alive(session.pid)) return 'gone';
   try {
-    const res = await fetch(`http://127.0.0.1:${session.port}/api/ping`, { signal: AbortSignal.timeout(1000) });
-    const ping = await res.json();
-    return ping.app === 'difficode' && ping.id === session.id ? 'open' : 'gone';
+    const answer = JSON.parse(await ping(session.port));
+    return answer.app === 'difficode' && answer.id === session.id ? 'open' : 'gone';
   } catch (err) {
-    return err.name === 'TimeoutError' || DENIED.has(err.cause?.code) ? 'unknown' : 'gone';
+    return err.code === 'ETIMEDOUT' || DENIED.has(err.code) ? 'unknown' : 'gone';
   }
 }
 
-/** Ends an earlier session for this repository. */
+/**
+ * Ends an earlier session for this repository. Null when there is none, 'sent' when its review was already on its way,
+ * and 'unknown' when it is there but does not answer. It is not ended then, because it could be another program.
+ */
 async function stopSession(store) {
   const session = await store.readJson('session.json');
-  if ((await probe(session)) !== 'open') return false;
-  process.kill(session.pid, 'SIGTERM');
-  for (let i = 0; i < 40 && alive(session.pid); i++) await sleep(50);
+  let there = await probe(session);
+  for (let i = 0; i < 4 && there === 'unknown'; i++) {
+    await sleep(100);
+    there = await probe(session);
+  }
+  if (there !== 'open') return there === 'unknown' ? there : null;
+  try {
+    process.kill(session.pid, 'SIGTERM');
+  } catch (err) {
+    if (err.code !== 'ESRCH') throw err; // it just ended by itself
+  }
+  // A large review takes a moment to be stored. The process can stay listed after its end, as in some containers.
+  let now = session;
+  for (let i = 0; i < 160 && alive(session.pid) && !(now?.id === session.id && now.state !== 'open'); i++) {
+    await sleep(50);
+    now = await store.readJson('session.json');
+  }
+  now = await store.readJson('session.json');
+  if (now?.id === session.id && now.state === 'sent') return 'sent';
   await store.write('session.json', { ...session, state: 'stopped' });
-  return true;
+  return 'stopped';
 }
 
 function openInBrowser(url) {
@@ -195,11 +243,14 @@ function backgroundArgs() {
   return args;
 }
 
-async function readAgentInput(values, model) {
+async function readAgentInput(values, model, readNewSide) {
+  const withoutMark = (words) => words.replace(/^\uFEFF/, ''); // Windows programs like to start a file with one
+  // Linux does not open its input by this name when the program that started difficode connected it with a socket, as Node does.
+  const given = (file) => (file === '/dev/stdin' ? text(process.stdin) : readFile(file, 'utf8'));
   let summary = values.summary ?? '';
   if (summary.startsWith('@')) {
     const file = summary.slice(1);
-    summary = await readFile(file, 'utf8').catch((err) => {
+    summary = await given(file).then(withoutMark, (err) => {
       throw new UsageError(`--summary: cannot read ${file}: ${err.message}`);
     });
   }
@@ -208,7 +259,7 @@ async function readAgentInput(values, model) {
   if (values.notes) {
     let notes;
     try {
-      notes = JSON.parse(await readFile(values.notes, 'utf8'));
+      notes = JSON.parse(withoutMark(await given(values.notes)));
     } catch (err) {
       throw new UsageError(`--notes: cannot read ${values.notes} as JSON: ${err.message}`);
     }
@@ -220,12 +271,25 @@ async function readAgentInput(values, model) {
       throw new UsageError(`--notes: ${err.message}`);
     }
   }
-  return { summary: summary.trim().slice(0, 20_000), threads, replies };
+  for (const t of threads) {
+    if (t.end?.side !== 'new') continue;
+    const lines = await readNewSide(t.path);
+    if (!lines || t.end.line <= lines.length) continue;
+    log(`a note on ${t.path} is for line ${t.end.line}, but the file has ${lines.length}. It is shown on the whole file.`);
+    t.start = t.end = null;
+  }
+  summary = summary.trim();
+  if (summary.length > MAX_SUMMARY) log(`--summary is longer than ${MAX_SUMMARY.toLocaleString('en-US')} characters, the rest is cut.`);
+  return { summary: summary.slice(0, MAX_SUMMARY), threads, replies };
 }
 
 /** Says which threads of the last review come back, and which of them the agent has not answered. */
-async function describeRound(store, model, agent, readNewSide) {
-  const { review } = await reconcileDraft(await store.readJson('draft.json'), model, agent, readNewSide);
+async function describeRound(store, { model, readNewSide, continues }, agent) {
+  const draft = await store.readJson('draft.json');
+  const { review, parked } = await reconcileDraft(draft, model, agent, readNewSide, { sameWork: Boolean(draft && (await continues(draft))) });
+  for (const [branch, list] of Object.entries(parked)) {
+    if (list.length) log(`${list.length} open ${list.length === 1 ? 'thread' : 'threads'} from ${branch} will come back when that branch is reviewed again.`);
+  }
   const { threads } = review;
   for (const { thread, number: n } of agent.replies) {
     if (!threads.some((t) => t.id === thread)) log(`note #${n}: no open thread ${thread}, shown as a general note`);
@@ -249,27 +313,40 @@ async function review(argv, values, positionals) {
   if (positionals.length > 1) throw new UsageError(`Expected one revision or range, got: ${positionals.join(' ')}`);
   if (!['md', 'json'].includes(values.format)) throw new UsageError('--format must be md or json.');
   const undoSeconds = number(values.undo, 'undo', { min: 0, max: 600 });
-  const port = Math.round(number(values.port, 'port', { min: 0, max: 65535 }));
+  const wantedPort = Math.round(number(values.port, 'port', { min: 0, max: 65535 }));
+  const port = BLOCKED_PORTS.has(wantedPort) ? 0 : wantedPort; // as for one that is taken
   const context = Math.round(number(values.context, 'context', { min: 0, max: 200 }));
 
   const recollect = () => collect(process.cwd(), { staged: values.staged, target: positionals[0], context });
-  const { gitDir, model, readNewSide, rebasing } = await recollect();
+  const collected = await recollect();
+  const { gitDir, model, readNewSide, unmerged } = collected;
+  if (unmerged.length) log(`not shown, because of merge conflicts that are not resolved: ${unmerged.join(', ')}`);
   if (model.files.length === 0) {
     log(`nothing to review: no changes between ${model.compare.from} and ${model.compare.to}.`);
     if (!positionals.length && !values.staged && (await hasParent(process.cwd()))) {
-      log(`to look at the last commit, run \`${COMMAND} HEAD~1\`.`);
+      log(`to look at the last commit, run \`${COMMAND} HEAD~1${values.detach ? ' --detach' : ''}\`.`);
     }
     return EXIT.nothing;
   }
-  const agent = await readAgentInput(values, model);
   const store = openStore(gitDir);
+  // The background process gets what this one read, because a pipe can be read only once.
+  const handed = (nonce) => `agent-${nonce}.json`;
+  const agent = (values.child && (await store.readJson(handed(values.child)))) || (await readAgentInput(values, model, readNewSide));
   await prepare(store);
+  if (values.child) await store.remove(handed(values.child));
+  const replaces = (await probe(await store.readJson('session.json'))) === 'open';
+  const sayReplaced = (session) => {
+    if (session.sentBefore) log(`the review that was open was sent at the last moment. Read it in ${store.path('review.md')} before you go on.`);
+    else if (replaces) log('this replaces the review that was open. Its link no longer works.');
+  };
 
   if (values.detach) {
     const nonce = randomBytes(6).toString('hex');
     const { size: logged } = await stat(store.path('server.log'));
     const args = argv.filter((a) => a !== '--detach');
-    const child = startBackground([...args, `--child=${nonce}`], store.path('server.log'));
+    await store.write(handed(nonce), agent);
+    const startedAt = new Date().toISOString();
+    const child = startBackground([`--child=${nonce}`, ...args], store.path('server.log'));
     child.on('error', (err) => log(`could not start the background session: ${err.message}`));
     child.unref();
     for (let i = 0; i < 300; i++) {
@@ -277,7 +354,8 @@ async function review(argv, values, positionals) {
       const session = await store.readJson('session.json');
       if (session?.nonce === nonce) {
         log(describe(model));
-        await describeRound(store, model, agent, readNewSide);
+        sayReplaced(session);
+        await describeRound(store, collected, agent);
         process.stdout.write(`${session.url}\n`);
         log(`give this link to the reviewer, then run \`${COMMAND} wait\` for the review.`);
         return EXIT.ok;
@@ -287,35 +365,48 @@ async function review(argv, values, positionals) {
     }
     const reason = (await readFile(store.path('server.log'))).subarray(logged).toString().trim();
     if (reason) process.stderr.write(`${reason}\n`);
+    await store.remove(handed(nonce));
+    const other = await store.readJson('session.json');
+    if (other?.state === 'open' && other.startedAt > startedAt) {
+      log(`another review was started here at the same time and replaced this one: ${other.url}`);
+      return EXIT.noSession;
+    }
     log(`the background session did not start. See ${store.path('server.log')}.`);
     return EXIT.noSession;
   }
 
-  await stopSession(store);
-  const options = { model, readNewSide, rebasing, recollect, context, agent, store, uiDir: UI_DIR, port, undoSeconds, command: COMMAND };
-  const server = await allowed(startServer(options), 'open a port on 127.0.0.1');
-  const session = {
-    id: server.id,
-    nonce: values.child ?? null,
-    pid: process.pid,
-    port: server.port,
-    url: server.url,
-    state: 'open',
-    startedAt: new Date().toISOString(),
-  };
-  await store.write('session.json', session);
-
+  const { base, continues, rebasing } = collected;
+  const options = { model, readNewSide, base, continues, rebasing, recollect, context, agent, store, uiDir: UI_DIR, port, undoSeconds, command: COMMAND };
   let interrupted = false;
-  const onSignal = () => {
-    interrupted = true;
-    server.close();
-  };
-  process.once('SIGINT', onSignal);
-  process.once('SIGTERM', onSignal);
+  // Two starts at the same time would each leave a server, and only one of them could be found again.
+  const { server, session } = await store.alone(async () => {
+    const before = await stopSession(store);
+    if (before === 'unknown') log('an earlier review does not answer and could not be ended. Its link may still work, but only the new one counts.');
+    const started = await allowed(startServer(options), 'open a port on 127.0.0.1');
+    process.once('SIGINT', () => {
+      interrupted = true;
+      started.close();
+    });
+    process.once('SIGTERM', () => started.close());
+    const entry = {
+      id: started.id,
+      nonce: values.child ?? null,
+      pid: process.pid,
+      port: started.port,
+      url: started.url,
+      state: 'open',
+      startedAt: new Date().toISOString(),
+      ...(before === 'sent' ? { sentBefore: true } : {}),
+    };
+    // Without this file nobody finds the server, so it must not stay.
+    await store.write('session.json', entry).catch((err) => started.close().then(() => Promise.reject(err)));
+    return { server: started, session: entry };
+  });
 
   if (!values.child) {
     log(describe(model));
-    await describeRound(store, model, agent, readNewSide);
+    sayReplaced(session);
+    await describeRound(store, collected, agent);
     log(`review at ${server.url}`);
     log('waiting for the review. Ctrl+C cancels.');
   }
@@ -327,10 +418,11 @@ async function review(argv, values, positionals) {
     if (!values.child) log(interrupted ? 'cancelled, no review was sent.' : 'session ended without a review.');
     return interrupted ? EXIT.interrupted : EXIT.noSession;
   }
-  await store.write('session.json', { ...session, state: 'sent', sentAt: new Date().toISOString() });
+  // Printed first: the review is worth more than the note that it was sent.
   if (!values.child) {
     process.stdout.write(values.format === 'json' ? `${JSON.stringify(outcome.result, null, 2)}\n` : outcome.markdown);
   }
+  await store.write('session.json', { ...session, state: 'sent', sentAt: new Date().toISOString() });
   await server.closed;
   return EXIT.ok;
 }
@@ -363,6 +455,14 @@ async function wait(values) {
     url = session.url;
     if (session.state === 'sent') return printStored(store, values.format);
     if (session.state === 'stopped' || !alive(session.pid) || (lost && session.id === first?.id)) {
+      // Another start ends this session before it is there itself. The second look is for one that got done in between.
+      const starting = await store.starting();
+      const now = await store.readJson('session.json');
+      if (starting || now?.id !== session.id || now.state !== session.state) {
+        if (Date.now() >= deadline) break;
+        await sleep(starting ? 50 : 0);
+        continue;
+      }
       log(`the session ended without a review. Start a new one with \`${COMMAND} --detach\`.`);
       return EXIT.noSession;
     }
@@ -377,7 +477,12 @@ async function wait(values) {
 async function stop() {
   const store = openStore(await findGitDir(process.cwd()));
   const stopped = await stopSession(store);
-  log(stopped ? 'session stopped.' : 'no session is running for this repository.');
+  if (stopped === 'unknown') {
+    log('a review is open, but it does not answer. Try again in a moment.');
+    return EXIT.pending;
+  }
+  if (stopped === 'sent') log(`the review was already on its way and has been sent. Run \`${COMMAND} wait\` to read it.`);
+  else log(stopped ? 'session stopped.' : 'no session is running for this repository.');
   return stopped ? EXIT.ok : EXIT.noSession;
 }
 
@@ -390,18 +495,28 @@ async function clean() {
     log(`nothing was deleted. Wait for the review, or end it with \`${COMMAND} stop\`.`);
     return EXIT.pending;
   }
-  const keep = hasOpenWork(await store.readJson('draft.json')) ? ['draft.json'] : [];
   // Asked first, because deleting tries again for a long time.
   const ask = access(store.dir, constants.W_OK).catch((err) => err.code !== 'ENOENT' && Promise.reject(err));
-  const deleted = await allowed(ask.then(() => store.clear(keep)), `delete files in ${store.dir}`);
-  log(deleted ? `deleted the stored review and file copies in ${store.dir}.` : 'nothing to delete.');
+  await allowed(ask, `delete files in ${store.dir}`);
+  await rescueDraft(store);
+  const damaged = (await store.names()).filter((name) => SET_ASIDE.test(name));
+  const open = hasOpenWork(await store.readJson('draft.json'));
+  const keep = [...damaged, ...(open ? ['draft.json'] : [])];
+  const deleted = await allowed(store.clear(keep), `delete files in ${store.dir}`);
+  if (deleted) log(`deleted the stored review and file copies in ${store.dir}.`);
+  else if (!keep.length) log('nothing to delete.');
   if (deleted) log('your own files are untouched. The next review shows its whole change, not only what is new.');
-  if (keep.length) log('kept draft.json: it has open threads or an unsent review. They come back in the next review.');
+  if (damaged.length) log(`kept ${damaged.join(', ')} in ${store.dir}: damaged comments of an earlier review. Delete it yourself if you do not need them.`);
+  if (open) log('kept draft.json: it has open threads or an unsent review. They come back in the next review.');
   return EXIT.ok;
 }
 
 export async function main(commandLine) {
   const argv = backgroundArgs() ?? commandLine;
+  // Whoever reads the output may stop early, as `head` does. That is no error.
+  process.stdout.on('error', (err) => {
+    if (err.code !== 'EPIPE') throw err;
+  });
   try {
     let parsed;
     try {

@@ -4,21 +4,11 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { parseDiff } from './diff.mjs';
+import { fitsDiff, parseDiff } from './diff.mjs';
 import { git } from './git.mjs';
 
 const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 const sha1 = (text) => createHash('sha1').update(text).digest('hex');
-
-/** False when the file was written again after the diff was read: the copy would not be what the reviewer saw. */
-const fitsDiff = (file, lines) => file.hunks.every((h) => h.rows.every((r) => r.t === 'del' || lines[r.n - 1] === r.s));
-
-/** The lines as the diff has them. With core.autocrlf the file on disk ends its lines in CRLF and the diff does not. */
-function linesOfDiff(file, lines) {
-  if (!lines || fitsDiff(file, lines)) return lines;
-  const plain = lines.map((s) => (s.endsWith('\r') ? s.slice(0, -1) : s));
-  return fitsDiff(file, plain) ? plain : null;
-}
 
 /** Copies the new side of every file in the diff to `now`. A file without a readable text is only listed. */
 export async function takeSnapshot(dir, model, readNewSide) {
@@ -30,10 +20,11 @@ export async function takeSnapshot(dir, model, readNewSide) {
   const queue = [...model.files];
   const work = async () => {
     for (let f = queue.shift(); f; f = queue.shift()) {
-      const entry = (files[f.path] = { status: f.status, mode: f.mode ?? '', digest: f.blob ?? '' });
-      if (f.blob) continue;
-      const lines = linesOfDiff(f, await readNewSide(f.path));
-      if (!lines) continue;
+      const entry = (files[f.path] = { status: f.status, mode: f.mode ?? '', hash: f.hash, blob: f.blob ?? '', digest: f.blob ?? f.hash ?? '' });
+      if (f.binary || f.tooLarge) continue;
+      const lines = await readNewSide(f.path);
+      // Written again after the diff was read, it is not what the reviewer saw.
+      if (!lines || !fitsDiff(f, lines)) continue;
       const text = lines.map((s) => `${s}\n`).join('');
       if ((total += text.length) > MAX_TOTAL_BYTES) continue;
       entry.digest = sha1(text);
@@ -42,7 +33,7 @@ export async function takeSnapshot(dir, model, readNewSide) {
       await writeFile(path.join(now, sha1(f.path)), text);
     }
   };
-  await Promise.all(Array.from({ length: 8 }, work));
+  await Promise.all(Array.from({ length: 64 }, work));
   await writeFile(path.join(now, 'files.json'), JSON.stringify({ branch: model.branch, files }));
 }
 
@@ -59,6 +50,18 @@ const listed = async (dir, name) => {
     return null;
   }
 };
+
+/** The lines a file had in the version of its diff with this hash, when a copy of that is still here. */
+export async function earlierLines(dir, file, hash) {
+  for (const name of ['now', 'seen']) {
+    const files = (await listed(dir, name))?.files;
+    // Copies of version 0.6 have no hash, but they belong to the draft of that version.
+    if (!hash || !files || !Object.hasOwn(files, file) || (files[file].hash ?? hash) !== hash || !files[file].text) continue;
+    const text = await readFile(path.join(dir, name, sha1(file)), 'utf8').catch(() => null);
+    if (text !== null) return text.split('\n').slice(0, -1);
+  }
+  return null;
+}
 
 /**
  * What changed between the last sent review and this session. Null when there is nothing to compare with.
@@ -79,7 +82,9 @@ export async function changesSince(dir, model, context = 3) {
     const [then, here] = [known(p) ? seen.files[p] : null, now.files[p]];
     files[p] = 'whole';
     if (!then || then.mode !== here.mode) continue;
-    if (then.digest && then.digest === here.digest) files[p] = 'same';
+    // Text can look the same and still differ, in bytes that are no UTF-8 or in the last line end. Git's id tells.
+    const same = then.blob && here.blob ? then.blob === here.blob : then.digest && then.digest === here.digest;
+    if (same) files[p] = 'same';
     else if (then.text && here.text) changed.set(sha1(p), p);
     else if (then.status === 'deleted' && here.status === 'deleted') files[p] = 'same';
   }
