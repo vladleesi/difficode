@@ -121,3 +121,17 @@ test('the review tells the agent how to answer, and that an approval is not bloc
   assert.match(markdown('approve'), /## Next round\n\nThe open threads do not block the approval\.\n\nOpen threads come back/);
   assert.doesNotMatch(markdown('comment', { resolved: true }), /Next round|Thread `/);
 });
+
+test('only an approval with nothing open tells the agent to clean up', () => {
+  const markdown = (verdict, resolved) => formatMarkdown(buildResult(normalizeReview({ verdict, threads: [thread('t1', { resolved })] }, model), model));
+  assert.match(markdown('approve', true), /## Until the commit\n\nIf you change anything before the commit, open another review\.[^]*Once the work is committed, and not before, run `difficode clean`/);
+  for (const [verdict, resolved] of [['approve', false], ['changes', true], ['comment', true]]) {
+    assert.doesNotMatch(markdown(verdict, resolved), /difficode clean/, `${verdict}, resolved: ${resolved}`);
+  }
+});
+
+test('the copies are kept until the commit, or until the merge when a branch was reviewed', () => {
+  const ends = (from, to) => /## Until the (\w+)[^]*Once the work is (\w+), and not before/.exec(formatMarkdown(buildResult(normalizeReview({ verdict: 'approve' }, model), { ...model, compare: { from, to } }))).slice(1);
+  for (const [from, to] of [['HEAD', 'working tree'], ['HEAD', 'staged changes'], ['empty tree', 'working tree']]) assert.deepEqual(ends(from, to), ['commit', 'committed'], `${from} → ${to}`);
+  for (const [from, to] of [['main', 'working tree'], ['main', 'HEAD'], ['HEAD', 'topic']]) assert.deepEqual(ends(from, to), ['merge', 'merged'], `${from} → ${to}`);
+});

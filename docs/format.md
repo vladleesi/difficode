@@ -9,7 +9,8 @@ What an agent or a script can rely on: the review as JSON, the notes it can send
 - From 1.0 on, options, exit codes and these formats change only in a way that breaks nothing, until the next
   major version.
 - The Markdown review is written to be read. Its wording can change, so parse the JSON instead.
-- Files in `.git/difficode/` belong to difficode. Use `difficode wait` to get a review.
+- Files in `.git/difficode/` belong to difficode. Use `difficode wait` to get a review and
+  `difficode clean` to delete them.
 
 ## The review
 
@@ -85,15 +86,27 @@ What an agent or a script can rely on: the review as JSON, the notes it can send
 
 An entry that fits nowhere is not lost: it is shown as a general note, and difficode says so on stderr.
 
+## Cleaning up
+
+`difficode clean` deletes the stored review and the copies of the reviewed files. Run it after
+the approved work is committed, or merged when a whole branch was reviewed.
+
+Not earlier: when something changes between the approval and the commit, the next review needs the copies. Without them
+it has no "Since last review" and shows the whole change again, and unless threads were open, no file is marked as
+viewed. `difficode wait` can no longer print the old review either.
+
+Open threads and a review that was not sent are kept. The command does nothing while a review is open, and running it
+twice does no harm.
+
 ## Output and exit codes
 
 The review, and the link with `--detach`, go to stdout. Everything else goes to stderr.
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The review was printed. With `--detach`: the session is running |
+| 0 | The review was printed. With `--detach`: the session is running. With `clean`: nothing is left to delete |
 | 1 | There is nothing to review |
 | 2 | Wrong usage, or not a git repository |
-| 3 | `wait` ran out of time and the review is still open. Run it again |
+| 3 | The review is still open: `wait` ran out of time, or `clean` deleted nothing. Run it again later |
 | 4 | There is no session, or it ended without a review |
 | 130 | Cancelled with Ctrl+C |

@@ -15,6 +15,13 @@ export function openThreads(review) {
     .map((t) => ({ ...t, comments: t.comments.map((c) => ({ ...c, sent: true })) }));
 }
 
+/** True when a stored draft has words of the reviewer that are still needed: open threads, of any branch, or unsent text. */
+export function hasOpenWork(draft) {
+  const threads = [draft?.threads, ...Object.values(draft?.parked ?? {})].flatMap((list) => (Array.isArray(list) ? list : []));
+  const needed = (t) => Array.isArray(t?.comments) && t.comments.some((c) => c.author === 'you' && !(t.resolved && c.sent));
+  return Boolean(draft?.summary?.trim?.()) || threads.some(needed);
+}
+
 /** Where `wanted` stands in `rows` as one block, as the index closest to line `near`. -1 when it is gone. */
 function findBlock(rows, wanted, near) {
   // A lone brace or an empty line is everywhere, so finding one says nothing.

@@ -140,6 +140,7 @@
 
   function payload() {
     return {
+      hash: S.model.hash, // the code these lines belong to
       verdict: S.verdict,
       summary: S.summary,
       viewed: [...S.viewed],
@@ -1650,17 +1651,18 @@
   }
 
   let changedKey = '';
-  function showChanged({ files, empty }) {
-    const key = JSON.stringify([files, empty]);
-    S.changed = files.length > 0;
+  function showChanged({ files, empty, hash }) {
+    const older = hash !== S.model.hash; // another tab went on to newer code
+    const key = JSON.stringify([files, empty, older]);
+    S.changed = older || files.length > 0;
     if (key === changedKey) return;
     changedKey = key;
     const box = $('code-changed');
-    if (!files.length) return box.replaceChildren();
+    if (!S.changed) return box.replaceChildren();
     const names = files.slice(0, 2).map((p) => p.slice(p.lastIndexOf('/') + 1)).join(', ');
     const text = h('p', {},
       h('b', {}, 'The code has changed'),
-      empty ? '. Nothing is left to review.' : `: ${names}${files.length > 2 ? ` and ${files.length - 2} more` : ''}.`,
+      older ? '. Newer code was loaded in another tab. Go on there, or load it here.' : empty ? '. Nothing is left to review.' : `: ${names}${files.length > 2 ? ` and ${files.length - 2} more` : ''}.`,
     );
     const load = async (e) => {
       const button = e.currentTarget;
@@ -1669,6 +1671,13 @@
         button.dataset.sure = '1';
         button.textContent = 'Load anyway';
         text.replaceChildren(`${plural(unsaved, 'comment box has', 'comment boxes have')} text you have not added. Loading drops it.`);
+        return;
+      }
+      if (older) {
+        if (!S.saveFailed || button.dataset.sure) return location.reload();
+        button.dataset.sure = '1';
+        button.textContent = 'Load anyway';
+        text.replaceChildren('Your last changes in this tab are not saved. Loading drops them.');
         return;
       }
       button.disabled = true;
@@ -1685,7 +1694,7 @@
     box.replaceChildren(
       text,
       h('div', { class: 'row-actions' },
-        empty ? null : h('button', { class: 'btn ink', type: 'button', onclick: load }, 'Load new code'),
+        empty && !older ? null : h('button', { class: 'btn ink', type: 'button', onclick: load }, 'Load new code'),
         h('button', { class: 'btn quiet', type: 'button', onclick: () => box.replaceChildren() }, 'Later'),
       ),
     );

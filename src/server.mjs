@@ -195,13 +195,32 @@ export async function startServer({ model, readNewSide, rebasing = false, recoll
     ({ parked } = next);
     hashes = hashesOf(model);
     since = compare();
+    draft = next.review; // the places of the threads belong to the new code, also when saving fails
     await saveDraft(next.review);
+  }
+
+  /** A page that is opened starts with the code as it is now. When that cannot be read, it gets what was there. */
+  let freshening = null;
+  async function freshen() {
+    if (phase !== 'open' || !recollect) return;
+    freshening ??= changedFiles()
+      .then(({ files, empty }) => (files.length && !empty ? refresh() : null))
+      .catch(() => {})
+      .finally(() => (freshening = null));
+    await freshening;
+  }
+
+  /** Lines in a tab with older code are not the lines of this code, so nothing from it may be saved. */
+  function refuseOlder(body) {
+    if (body?.hash === undefined || body.hash === model.hash) return;
+    throw new HttpError(409, 'Newer code was loaded in another tab. Go on there, or reload this one.');
   }
 
   async function api(req, res, url) {
     const route = `${req.method} ${url.pathname}`;
     switch (route) {
       case 'GET /api/review':
+        await freshen();
         return send(res, 200, {
           id,
           undoSeconds,
@@ -216,7 +235,7 @@ export async function startServer({ model, readNewSide, rebasing = false, recoll
         return endSoonIfSent();
       }
       case 'GET /api/changed':
-        return send(res, 200, await changedFiles());
+        return send(res, 200, { ...(await changedFiles()), hash: model.hash });
       case 'POST /api/refresh': {
         await readBody(req);
         if (phase !== 'open' || !recollect) throw new HttpError(409, 'The review is already submitted.');
@@ -231,6 +250,7 @@ export async function startServer({ model, readNewSide, rebasing = false, recoll
       case 'PUT /api/draft': {
         if (phase !== 'open') throw new HttpError(409, 'The review is already submitted.');
         const body = await readBody(req);
+        refuseOlder(body);
         const review = normalizeReview(body, model);
         // The page sends no verdict until the reviewer picks one; keep that distinction.
         if (body?.verdict == null) review.verdict = null;
@@ -239,7 +259,9 @@ export async function startServer({ model, readNewSide, rebasing = false, recoll
       }
       case 'POST /api/submit': {
         if (phase !== 'open') throw new HttpError(409, 'The review is already submitted.');
-        const review = normalizeReview(await readBody(req), model);
+        const body = await readBody(req);
+        refuseOlder(body);
+        const review = normalizeReview(body, model);
         const result = buildResult(review, model);
         pending = { review, result, markdown: formatMarkdown(result) };
         await saveDraft(review);

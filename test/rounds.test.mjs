@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isAnswered, openThreads, reconcileDraft } from '../src/rounds.mjs';
+import { hasOpenWork, isAnswered, openThreads, reconcileDraft } from '../src/rounds.mjs';
 
 const said = (body, author = 'you', extra = {}) => ({ id: `c-${body.length}-${author}`, author, body, at: 1, ...extra });
 const at = (line, side = 'new') => ({ side, line });
@@ -96,4 +96,14 @@ test('threads of another branch wait until that branch is reviewed again', async
   assert.deepEqual([other.review.threads.length, Object.keys(other.parked)], [0, ['main']]);
   const back = await reconcile({ branch: 'other', hashes: {}, threads: [], parked: other.parked });
   assert.deepEqual([back.review.threads.map((t) => t.id), back.parked], [['there'], {}]);
+});
+
+test('a stored draft is needed while it has open threads or text that was not sent', () => {
+  const note = thread('n1', { comments: [said('On purpose.', 'agent')] });
+  for (const draft of [null, {}, { threads: 'broken' }, { summary: ' ', threads: [note], parked: {} }, { threads: [sent('t1', { resolved: true })] }]) {
+    assert.equal(hasOpenWork(draft), false, JSON.stringify(draft));
+  }
+  for (const draft of [{ summary: 'Half a thought' }, { threads: [sent('t1')] }, { threads: [], parked: { other: [sent('t1')] } }, { threads: [thread('t1', { resolved: true })] }]) {
+    assert.equal(hasOpenWork(draft), true, JSON.stringify(draft));
+  }
 });

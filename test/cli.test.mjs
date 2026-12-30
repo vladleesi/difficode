@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -53,7 +53,7 @@ async function linkFrom(run) {
 }
 
 /** Does what the page does: opens the link, comments on line 2 and sends the review. */
-async function reviewAt(link) {
+async function reviewAt(link, changes = {}) {
   const { origin } = new URL(link);
   const opened = await fetch(link, { redirect: 'manual' });
   const headers = { Cookie: opened.headers.get('set-cookie').split(';')[0], 'Content-Type': 'application/json' };
@@ -74,6 +74,7 @@ async function reviewAt(link) {
         comments: [{ id: 'c1', author: 'you', body: 'Why capitals?', at: 1 }],
       },
     ],
+    ...changes,
   };
   const post = (url, body) => fetch(origin + url, { method: 'POST', headers, body: JSON.stringify(body) });
   assert.equal((await post('/api/submit', review)).status, 200);
@@ -87,7 +88,7 @@ test('--version matches package.json and --help lists the commands', async () =>
   assert.deepEqual(await cli(tmp, '--version'), { code: 0, stdout: `${version}\n`, stderr: '' });
   const help = await cli(tmp, '-h');
   assert.equal(help.code, 0);
-  for (const word of ['difficode wait', 'difficode stop', '--staged', '--detach']) assert.ok(help.stdout.includes(word), word);
+  for (const word of ['difficode wait', 'difficode stop', 'difficode clean', '--staged', '--detach']) assert.ok(help.stdout.includes(word), word);
 });
 
 test('exit codes tell bad usage, no change and no session apart', async () => {
@@ -201,6 +202,40 @@ test('stop ends a session, and a new session replaces the one before', async () 
   } finally {
     await cli(repo, 'stop');
   }
+});
+
+test('clean waits for an open review, keeps open threads, and otherwise deletes everything difficode stored', async () => {
+  const repo = await makeRepo('clean-up');
+  const stored = path.join(repo, '.git', 'difficode');
+  const detach = async () => (await cli(repo, '--detach', '--port', '0')).stdout.trim();
+  try {
+    const link = await detach();
+    const refused = await cli(repo, 'clean');
+    assert.equal(refused.code, 3);
+    assert.ok(refused.stderr.includes(link), refused.stderr);
+    await reviewAt(link);
+    assert.ok((await readdir(stored)).includes('seen'));
+
+    const partly = await cli(path.join(repo, 'sub'), 'clean');
+    assert.equal(partly.code, 0);
+    assert.match(partly.stderr, /deleted the stored review[^]*kept draft\.json/);
+    assert.deepEqual(await readdir(stored), ['draft.json'], 'no copy of the code is left');
+    assert.equal((await cli(repo, 'wait')).code, 4);
+
+    const data = await reviewAt(await detach(), { verdict: 'approve', summary: '', threads: [] });
+    assert.deepEqual(data.draft.threads.map((t) => t.id), ['t1'], 'the open thread came back');
+    assert.match((await cli(repo, 'wait')).stdout, /run `difficode clean`/);
+    assert.equal((await cli(repo, 'clean')).code, 0);
+    await assert.rejects(access(stored), { code: 'ENOENT' });
+    assert.equal(await readFile(path.join(repo, 'a.txt'), 'utf8'), 'one\nTWO\nthree\n', 'the change itself is untouched');
+
+    const again = await cli(repo, 'clean');
+    assert.deepEqual([again.code, again.stdout], [0, '']);
+    assert.match(again.stderr, /nothing to delete/);
+  } finally {
+    await cli(repo, 'stop');
+  }
+  assert.equal((await cli(tmp, 'clean')).code, 2, 'outside a repository');
 });
 
 test('agent input that cannot be used is refused with the reason', async () => {

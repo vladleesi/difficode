@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { collect, findGitDir, GitError } from './git.mjs';
 import { threadsFromNotes } from './review.mjs';
-import { isAnswered, isCarried, reconcileDraft } from './rounds.mjs';
+import { hasOpenWork, isAnswered, isCarried, reconcileDraft } from './rounds.mjs';
 import { startServer } from './server.mjs';
 import { openStore } from './store.mjs';
 
@@ -25,6 +25,7 @@ Usage
   difficode [<base> | <a>..<b>] [options]   Serve the review and print it once it is sent
   difficode wait [--timeout <seconds>]      Print the review of a session started with --detach
   difficode stop                            End the session running for this repository
+  difficode clean                           Delete the stored review and the copies of the reviewed files
 
 What is reviewed
   (nothing)            Working tree against HEAD, untracked files included
@@ -48,7 +49,8 @@ Options
 
 Exit codes
   0 review printed    1 nothing to review    2 bad usage
-  3 wait timed out, review still pending     4 no session, or it ended without a review
+  3 review still pending (wait timed out, or clean has to wait)
+  4 no session, or it ended without a review
   130 cancelled with Ctrl+C
 
 The formats of --notes and --format json, and what stays the same between versions:
@@ -94,17 +96,23 @@ function alive(pid) {
   }
 }
 
-/** Ends an earlier session for this repository, after confirming the pid still is that session. */
-async function stopSession(store) {
+/** The open session of this repository, after confirming the pid still is that session. Null when there is none. */
+async function openSession(store) {
   const session = await store.readJson('session.json');
-  if (!session || session.state !== 'open' || !alive(session.pid)) return false;
+  if (!session || session.state !== 'open' || !alive(session.pid)) return null;
   try {
     const res = await fetch(`http://127.0.0.1:${session.port}/api/ping`, { signal: AbortSignal.timeout(1000) });
     const ping = await res.json();
-    if (ping.app !== 'difficode' || ping.id !== session.id) return false;
+    return ping.app === 'difficode' && ping.id === session.id ? session : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** Ends an earlier session for this repository. */
+async function stopSession(store) {
+  const session = await openSession(store);
+  if (!session) return false;
   process.kill(session.pid, 'SIGTERM');
   for (let i = 0; i < 40 && alive(session.pid); i++) await sleep(50);
   await store.write('session.json', { ...session, state: 'stopped' });
@@ -338,6 +346,23 @@ async function stop() {
   return stopped ? EXIT.ok : EXIT.noSession;
 }
 
+/** Deletes what difficode stored for this repository. What the reviewer wrote and nobody settled stays. */
+async function clean() {
+  const store = openStore(await findGitDir(process.cwd()));
+  const session = await openSession(store);
+  if (session) {
+    log(`a review is still open at ${session.url}`);
+    log('nothing was deleted. Wait for the review, or end it with `difficode stop`.');
+    return EXIT.pending;
+  }
+  const keep = hasOpenWork(await store.readJson('draft.json')) ? ['draft.json'] : [];
+  const deleted = await store.clear(keep);
+  log(deleted ? `deleted the stored review and file copies in ${store.dir}.` : 'nothing to delete.');
+  if (deleted) log('your own files are untouched. The next review shows its whole change, not only what is new.');
+  if (keep.length) log('kept draft.json: it has open threads or an unsent review. They come back in the next review.');
+  return EXIT.ok;
+}
+
 export async function main(commandLine) {
   const argv = backgroundArgs() ?? commandLine;
   try {
@@ -359,6 +384,7 @@ export async function main(commandLine) {
     }
     if (positionals[0] === 'wait' && positionals.length === 1) return await wait(values);
     if (positionals[0] === 'stop' && positionals.length === 1) return await stop();
+    if (positionals[0] === 'clean' && positionals.length === 1) return await clean();
     return await review(argv, values, positionals);
   } catch (err) {
     if (err instanceof UsageError) {
