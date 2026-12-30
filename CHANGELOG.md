@@ -2,7 +2,9 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
-## 0.6.0
+## 0.6.1
+
+There is no 0.6.0 on npm. Its release was stopped by a check, and everything in it is here.
 
 - `difficode clean` deletes the stored review and the copies of the reviewed files in `.git/difficode/`. Open threads
   and a review you have not sent are kept, and it does nothing while a review is open. To review against a branch
