@@ -17,7 +17,6 @@ test('matches are found, counted and stepped through, in code and in comments', 
   await expect(count(page)).toHaveText(/^1 of 1, app\.js line 31$/);
   // Half of the text already finds the same line, so the count alone does not say that the search is done.
   await expect.poll(() => current(page)).toEqual(['total * 0.2']);
-  expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
 
   await field(page).fill('20%');
   await expect(count(page)).toHaveText(/^1 of 1, in a comment on app\.js$/);
@@ -43,6 +42,14 @@ test('matches are found, counted and stepped through, in code and in comments', 
   await expect(page.locator('#find')).toBeHidden();
   await expect(page.getByRole('button', { name: 'Comment on line 31', exact: true }).last(), 'the keyboard goes on from the match').toBeFocused();
   expect(await page.evaluate(() => CSS.highlights.get('find').size)).toBe(0);
+});
+
+test('the search with a match passes the accessibility rules', async ({ page, review }) => {
+  void review;
+  await page.getByRole('button', { name: 'Search the diff' }).click();
+  await field(page).fill('TOTAL * 0.2');
+  await expect.poll(() => current(page)).toEqual(['total * 0.2']);
+  expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
 });
 
 test('a closed file opens for its match, and closes again when the search moves on', async ({ page, review }) => {
