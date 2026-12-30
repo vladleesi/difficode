@@ -511,11 +511,14 @@ async function clean() {
   return EXIT.ok;
 }
 
+/** What systems call it when the other end of a pipe or socket is gone. */
+const READER_GONE = new Set(['EPIPE', 'ENOTCONN', 'ECONNRESET', 'EOF']);
+
 export async function main(commandLine) {
   const argv = backgroundArgs() ?? commandLine;
   // Whoever reads the output may stop early, as `head` does. That is no error.
   process.stdout.on('error', (err) => {
-    if (err.code !== 'EPIPE') throw err;
+    if (!READER_GONE.has(err.code)) throw err;
   });
   try {
     let parsed;
