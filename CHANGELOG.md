@@ -4,8 +4,8 @@ Versions follow [Semantic Versioning](https://semver.org).
 
 ## 1.1.1
 
-The command is the same as in 1.1.0.
-
+- A click anywhere on the line with a file name opens or closes the file, not only the arrow.
+- That line shows how many threads the file has, so a closed file no longer hides them.
 - A shared link to the website shows a new picture: a comment on a line, and the review your agent gets. Its text is
   larger, and it starts with `npx difficode`.
 

@@ -202,3 +202,54 @@ test('the top bar names the branch and what is compared, also when names are lon
   expect(line.x + line.width).toBeLessThanOrEqual(actions.x);
   expect(line.width, 'the comparison is not squeezed away').toBeGreaterThan(100);
 });
+
+test('the line with the file name opens and closes the file, and counts its threads', async ({ page, review }) => {
+  void review;
+  const added = file(page, 'new.js'); // app.js already has a note of the agent
+  const head = added.locator('.file-head');
+  const count = head.locator('.bubble');
+  await expect(count).toBeHidden();
+
+  await added.getByRole('button', { name: 'Comment on line 1', exact: true }).click();
+  await page.locator('.composer textarea').fill('Why?');
+  // A closed file keeps the text that is being written.
+  await head.click();
+  await head.click();
+  await expect(page.locator('.composer textarea')).toHaveValue('Why?');
+  await page.getByRole('button', { name: 'Add comment' }).click();
+  await expect(count).toHaveText('1 thread');
+
+  await head.getByRole('heading').click();
+  await expect(added).toHaveClass(/collapsed/);
+  await expect(count).toBeVisible();
+  await head.click(); // the middle of the line, past a name as short as this one
+  await expect(added).not.toHaveClass(/collapsed/);
+
+  // Its controls do their own work only.
+  await head.getByLabel('Viewed').check();
+  await expect(added).toHaveClass(/collapsed/);
+  await head.getByText('Viewed', { exact: true }).click();
+  await expect(added).not.toHaveClass(/collapsed/);
+  await head.getByRole('button', { name: 'Comment on the whole file new.js' }).click();
+  await expect(added).not.toHaveClass(/collapsed/);
+
+  // Selecting the name, to copy it, leaves the file as it is.
+  const name = await head.locator('.base').boundingBox();
+  await page.mouse.move(name.x, name.y + name.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(name.x + name.width, name.y + name.height / 2, { steps: 4 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => getSelection().toString())).toContain('new');
+  await expect(added).not.toHaveClass(/collapsed/);
+
+  // A count that was saved is there for a file that starts closed, and goes with its last comment.
+  await head.getByLabel('Viewed').check();
+  await page.waitForResponse((res) => res.url().endsWith('/api/draft') && res.ok());
+  await page.reload();
+  await expect(added).toHaveClass(/collapsed/);
+  await expect(count).toHaveText('1 thread');
+  await head.getByRole('heading').click();
+  await added.getByRole('button', { name: 'Delete', exact: true }).click();
+  await added.getByRole('button', { name: 'Delete for good?' }).click();
+  await expect(count).toBeHidden();
+});
