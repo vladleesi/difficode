@@ -34,6 +34,7 @@ npm ci && npx playwright install && npm run test:browser
 - A change in behavior comes with a test and, if users notice it, a line in [CHANGELOG.md](CHANGELOG.md).
 - When the review page looks different, record the video again with `npm run film`. It needs Chrome, ffmpeg and the WebP
   tools. If you don't have them, say so in the pull request.
+- The pictures shown when a link is shared are drawn with `npm run share`, which needs Chrome.
 - Commit subjects follow [Conventional Commits](https://www.conventionalcommits.org).
 
 ## Release

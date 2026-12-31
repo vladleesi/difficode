@@ -70,7 +70,7 @@ test('a comment is there after a reload right away, and typed text is not droppe
 test('typed text goes only with a second press, and the search closes first', async ({ page, review }) => {
   await line(page, 30).click();
   await page.keyboard.type('A long thought');
-  await file(page, 'app.js').locator('.path').click();
+  await page.locator('#where').click();
   await page.keyboard.press('Escape');
   const discard = page.locator('.composer').getByRole('button', { name: 'Discard the text?' });
   await expect(discard).toBeVisible();
@@ -81,7 +81,7 @@ test('typed text goes only with a second press, and the search closes first', as
 
   await page.keyboard.press('ControlOrMeta+f');
   await expect(page.locator('#find')).toBeVisible();
-  await file(page, 'app.js').locator('.path').click();
+  await page.locator('#where').click();
   await page.keyboard.press('Escape');
   await expect(page.locator('#find')).toBeHidden();
   await expect(box(page)).toHaveValue('A long thought goes on');
@@ -119,7 +119,7 @@ test('holding Escape is one press, and going on elsewhere takes it back', async 
   const drop = page.locator('.composer .drop');
   await expect(drop).toHaveText('Discard the text?');
   await expect(page.locator('#said')).toHaveText('Discard the text? Press again to discard it.');
-  await file(page, 'app.js').locator('.path').click();
+  await page.locator('#where').click();
   await expect(drop).toHaveText('Cancel');
   await page.keyboard.press('Escape');
   await expect(drop).toHaveText('Discard the text?');

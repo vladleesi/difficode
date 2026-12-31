@@ -1,6 +1,6 @@
 {
   "name": "difficode",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Local code review in the browser for changes made by an AI coding agent such as Claude Code, Codex or OpenCode.",
   "license": "MIT",
   "author": "Vladislav Kochetov",
@@ -38,7 +38,8 @@
     "coverage": "node --test --experimental-test-coverage --test-coverage-lines=97 --test-coverage-branches=85 --test-coverage-functions=90",
     "test:browser": "playwright test",
     "site": "node scripts/build-demo.mjs site/demo && node scripts/serve-site.mjs",
-    "film": "node scripts/film/record.mjs"
+    "film": "node scripts/film/record.mjs",
+    "share": "node scripts/share.mjs"
   },
   "engines": {
     "node": ">=20.12"

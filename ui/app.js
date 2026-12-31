@@ -458,8 +458,10 @@
 
   function rerender(pathOrNull) {
     const f = pathOrNull ? S.byPath.get(pathOrNull) : null;
-    if (f) renderFile(f);
-    else renderNotes();
+    if (f) {
+      renderThreadCount(f);
+      renderFile(f);
+    } else renderNotes();
     queueFind();
     renderRound();
     renderSide();
@@ -1046,10 +1048,16 @@
       onclick: () => toggleCollapsed(f),
     }, icon('chevron'));
     f.check = h('input', { type: 'checkbox', 'aria-label': `Viewed ${f.path}`, onchange: (e) => setViewed(f, e.currentTarget.checked) });
-    return h('header', { class: 'file-head' },
+    f.threads = h('span', { class: 'bubble', hidden: true });
+    // The whole line opens and closes the file, but not its controls, and not a drag that selects the name.
+    const onclick = (e) => {
+      if (!e.target.closest('button, label') && getSelection().isCollapsed) toggleCollapsed(f);
+    };
+    return h('header', { class: 'file-head', onclick },
       f.toggle,
       path,
       f.stat,
+      f.threads,
       tagText ? h('span', { class: 'tag' }, tagText) : null,
       mode ? h('span', { class: 'tag' }, mode) : null,
       f.heavy ? h('span', { class: 'tag' }, 'large diff') : null,
@@ -1071,7 +1079,16 @@
     f.el.classList.toggle('current', S.current === f);
     f.toggle.setAttribute('aria-expanded', String(!collapsed));
     f.check.checked = S.viewed.has(f.path);
+    renderThreadCount(f);
     if (!collapsed && f.near && (f.dirty || !f.rendered)) renderFile(f);
+  }
+
+  /** A closed file still shows that it has threads. */
+  function renderThreadCount(f) {
+    const count = fileThreads(f).length;
+    f.threads.hidden = !count;
+    f.threads.title = plural(count, 'thread');
+    f.threads.replaceChildren(icon('comment'), String(count), h('span', { class: 'unseen' }, count === 1 ? ' thread' : ' threads'));
   }
 
   function toggleCollapsed(f) {
