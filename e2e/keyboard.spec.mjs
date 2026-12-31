@@ -124,6 +124,53 @@ test('every shortcut in the help does what it says', async ({ page, review }) =>
   await expect(page.getByRole('dialog', { name: 'Finish review' })).toBeVisible();
 });
 
+test.describe('from a file to its row in the list', () => {
+  test.use({ everyKind: true });
+  const row = (page) => page.locator('#panel').getByTitle('src/lib/long.js', { exact: true });
+  const show = (page) => file(page, 'src/lib/long.js').getByRole('button', { name: 'Locate src/lib/long.js in the file list' });
+
+  test('the button opens the folders, empties the filter and leaves the file open', async ({ page, review }) => {
+    void review;
+    // It stands by the name it acts on, before the counts.
+    const [name, button, stat] = await Promise.all(
+      [file(page, 'src/lib/long.js').locator('.path'), show(page), file(page, 'src/lib/long.js').locator('.stat')].map((el) => el.boundingBox()),
+    );
+    expect(button.x).toBeGreaterThanOrEqual(name.x + name.width);
+    expect(stat.x).toBeGreaterThanOrEqual(button.x + button.width);
+    await page.getByRole('button', { name: 'src/lib', exact: true }).click();
+    await page.getByRole('tab', { name: /Comments/ }).click();
+    await show(page).click();
+    await expect(page.getByRole('tab', { name: /Files/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(row(page)).toBeFocused();
+    await expect(row(page)).toBeInViewport();
+    await expect(row(page)).toHaveAttribute('aria-current', 'true');
+    await expect(file(page, 'src/lib/long.js')).not.toHaveClass(/collapsed/);
+
+    await page.locator('#filter').fill('nothing like it');
+    await show(page).click();
+    await expect(page.locator('#filter')).toHaveValue('');
+    await expect(row(page)).toBeFocused();
+  });
+
+  test('the f key does the same for the current file', async ({ page, review }) => {
+    void review;
+    await page.keyboard.press('j');
+    const current = await page.locator('.file.current').getAttribute('data-path');
+    await page.keyboard.press('f');
+    await expect(page.locator('#panel').getByTitle(current, { exact: true })).toBeFocused();
+  });
+
+  test.describe('where the list lies over the diff', () => {
+    test.use({ viewport: { width: 600, height: 800 } });
+    test('the button opens the list', async ({ page, review }) => {
+      void review;
+      await show(page).click();
+      await expect(page.locator('#side')).toBeVisible();
+      await expect(row(page)).toBeFocused();
+    });
+  });
+});
+
 test.describe('in a narrow window', () => {
   test.use({ viewport: { width: 600, height: 800 } });
   test('the file list opens over the diff and always gets out of the way', async ({ page, review }) => {
