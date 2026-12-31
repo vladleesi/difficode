@@ -11,6 +11,7 @@
     chevron: 'M6 3.5 10.5 8 6 12.5',
     comment: 'M2.5 3h11v8H7.5l-3 2.5V11h-2z',
     check: 'M3 8.5 6.5 12 13 4.5',
+    tree: 'M2.5 3.5h6M4 6v6.5h3M4 8.5h3M9 8.5h4.5M9 12.5h4.5',
     arrow: 'M3 8h9.5M9 4.5 12.5 8 9 11.5',
     branch: 'M5 5.4v5.2M5 2.2a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2M5 10.6a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2M11 3.4a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2M11 6.6C11 9 5 8.2 5 10.6',
   };
@@ -1056,6 +1057,13 @@
     return h('header', { class: 'file-head', onclick },
       f.toggle,
       path,
+      h('button', {
+        class: 'btn icon',
+        type: 'button',
+        'aria-label': `Locate ${f.path} in the file list`,
+        title: 'Locate in the file list',
+        onclick: () => reveal(f),
+      }, icon('tree')),
       f.stat,
       f.threads,
       tagText ? h('span', { class: 'tag' }, tagText) : null,
@@ -1462,6 +1470,20 @@
     panel.tabIndex = panel.querySelector('button') ? -1 : 0;
     if (key == null) return;
     for (const row of panel.querySelectorAll('[data-key]')) if (row.dataset.key === key) row.focus({ preventScroll: true });
+  }
+
+  /** Takes the reader to the file's own row in the list: folders opened, filter emptied. */
+  function reveal(f) {
+    setCurrent(f);
+    S.tab = 'files';
+    S.filter = '';
+    $('filter').value = '';
+    for (const dir of S.closedDirs) if (f.path.startsWith(dir)) S.closedDirs.delete(dir);
+    if (listOverDiff()) setList(true);
+    renderSide();
+    const row = $('panel').querySelector(`.leaf[data-idx="${f.idx}"]`);
+    row.scrollIntoView({ block: 'center' });
+    row.focus({ preventScroll: true });
   }
 
   function setTab(name) {
@@ -2235,6 +2257,9 @@
         break;
       case 'c':
         if (f) commentOnFile(f);
+        break;
+      case 'f':
+        if (f) reveal(f);
         break;
       case 's':
         setView(S.view === 'split' ? 'unified' : 'split');

@@ -2,6 +2,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.1.2
+
+- A new button next to a file name, or the `f` key, finds that file in the list on the left. It opens its
+  folders, empties the filter and scrolls to it.
+
 ## 1.1.1
 
 - A click anywhere on the line with a file name opens or closes the file, not only the arrow.
