@@ -2,6 +2,13 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.1.1
+
+The command is the same as in 1.1.0.
+
+- A shared link to the website shows a new picture: a comment on a line, and the review your agent gets. Its text is
+  larger, and it starts with `npx difficode`.
+
 ## 1.1.0
 
 - Your agent can answer your comments with `--reply t1="Done."`, without a file. Many agents may run difficode, but not
