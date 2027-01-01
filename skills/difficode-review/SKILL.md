@@ -51,7 +51,8 @@ this, ask the user for permission to run difficode outside of it. Do not work ar
 5. If you change anything after a review, open another one before the commit. The user can then look at only what is new.
 
 6. Run `difficode clean` only after the approved change is committed, or merged if the user reviewed a whole branch. It
-   deletes difficode's own copies, never files of the project.
+   deletes difficode's own copies, never files of the project. It also closes the open threads of the approved review, so
+   answer them in your message first.
 
 ## Answers
 

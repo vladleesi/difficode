@@ -271,6 +271,44 @@ test('clean waits for an open review, keeps open threads, and otherwise deletes 
   assert.equal((await cli(tmp, 'clean')).code, 2, 'outside a repository');
 });
 
+test('clean closes the open threads of an approval, and keeps those of a later review that asks for changes', async () => {
+  const repo = await makeRepo('clean-approved');
+  const stored = path.join(repo, '.git', 'difficode');
+  const detach = async () => (await cli(repo, '--detach', '--port', '0')).stdout.trim();
+  const ids = (data) => data.draft.threads.map((t) => t.id);
+  try {
+    await reviewAt(await detach(), { verdict: 'approve' });
+    // Before the commit the thread comes back, and another verdict makes it count again.
+    const data = await reviewAt(await detach(), {});
+    assert.deepEqual(ids(data), ['t1']);
+    const kept = await cli(repo, 'clean');
+    assert.match(kept.stderr, /kept draft\.json/);
+    assert.doesNotMatch(kept.stderr, /closed/);
+
+    await reviewAt(await detach(), { verdict: 'approve' });
+    // Threads of another branch without an approval are in the same file, and stay there.
+    const file = path.join(stored, 'draft.json');
+    const draft = JSON.parse(await readFile(file, 'utf8'));
+    const waiting = draft.threads.map((t) => ({ ...t, id: 'other', comments: t.comments.map(({ approved, ...c }) => c) }));
+    await writeFile(file, JSON.stringify({ ...draft, parked: { other: waiting } }));
+    const partly = await cli(repo, 'clean');
+    assert.match(partly.stderr, /closed 1 open thread of an approved review\.[^]*kept draft\.json/);
+    assert.deepEqual(await readdir(stored), ['draft.json']);
+    const left = JSON.parse(await readFile(file, 'utf8'));
+    assert.deepEqual([left.threads, left.parked], [[], { other: waiting }]);
+
+    assert.deepEqual(ids(await reviewAt(await detach(), { verdict: 'approve' })), [], 'the approved thread does not come back');
+    await rm(file);
+    await reviewAt(await detach(), { verdict: 'approve' });
+    const all = await cli(repo, 'clean');
+    assert.match(all.stderr, /closed 1 open thread/);
+    assert.doesNotMatch(all.stderr, /kept/);
+    await assert.rejects(access(stored), { code: 'ENOENT' });
+  } finally {
+    await cli(repo, 'stop');
+  }
+});
+
 test('agent input that cannot be used is refused with the reason', async () => {
   const repo = await makeRepo('bad-input');
   const input = async (name, text) => {

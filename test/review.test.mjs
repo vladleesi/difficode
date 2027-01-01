@@ -119,7 +119,7 @@ test('the review tells the agent how to answer, and that an approval is not bloc
   };
   assert.match(markdown('changes'), /Thread `t1`\n[^]*## Next round\n\nOpen threads come back/);
   const approved = markdown('approve');
-  assert.match(approved, /## Until the commit\n\nThe open threads do not block the approval and need no review of their own\. Answer them in your message\./);
+  assert.match(approved, /## Until the commit\n\nThe open threads do not block the approval and need no review of their own\. Answer each one in your message\.\nUntil the commit, they come back in the next review\./);
   assert.doesNotMatch(approved, /## Next round|open the next review/, 'an approval is no request for another review');
   assert.doesNotMatch(markdown('comment', { resolved: true }), /Next round|Thread `/);
 });
@@ -128,7 +128,7 @@ test('every approval tells the agent when to clean up, and nothing else does', (
   const markdown = (verdict, resolved) => formatMarkdown(buildResult(normalizeReview({ verdict, threads: [thread('t1', { resolved })] }, model), model));
   assert.match(markdown('approve', true), /## Until the commit\n\nIf you change anything before the commit, open another review\.[^]*Once the work is committed, and not before, run `difficode clean`/);
   assert.doesNotMatch(markdown('approve', true), /open threads/i);
-  assert.match(markdown('approve', false), /Once the work is committed, and not before, run `difficode clean`[^]*Open threads are kept\./);
+  assert.match(markdown('approve', false), /Once the work is committed, and not before, run `difficode clean`[^]*It also closes these open threads\./);
   for (const [verdict, resolved] of [['changes', false], ['changes', true], ['comment', false], ['comment', true]]) {
     assert.doesNotMatch(markdown(verdict, resolved), /difficode clean/, `${verdict}, resolved: ${resolved}`);
   }

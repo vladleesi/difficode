@@ -93,8 +93,9 @@ and a copy of the reviewed files live in `.git/difficode/`. difficode never touc
 or history, and has no dependencies to audit.
 
 The copies let your next review show only what is new, so they stay until the work is committed, or
-merged if you review a whole branch. Your agent then runs `difficode clean`, or you do. Threads you
-left open are kept. After it, the next review shows its whole change again.
+merged if you review a whole branch. Your agent then runs `difficode clean`, or you do. It also closes
+the open threads of a review you approved, and keeps all others. After it, the next review shows its
+whole change again.
 
 ## More
 

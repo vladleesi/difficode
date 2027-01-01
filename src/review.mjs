@@ -84,6 +84,7 @@ export function normalizeReview(input, model) {
         body,
         at: Number.isFinite(c.at) ? c.at : 0,
         ...(c.sent === true ? { sent: true } : {}), // the agent got it with an earlier review
+        ...(c.sent === true && c.approved === true ? { approved: true } : {}), // and that review was an approval
       });
     }
     if (comments.length === 0) continue;
@@ -289,8 +290,8 @@ export function formatMarkdown(result, command = 'difficode') {
     out.push(`## Until the ${end}`, '');
     if (open.length) {
       out.push(
-        'The open threads do not block the approval and need no review of their own. Answer them in your message. They',
-        'come back in the next review.',
+        'The open threads do not block the approval and need no review of their own. Answer each one in your message.',
+        `Until the ${end}, they come back in the next review.`,
         '',
       );
     }
@@ -298,7 +299,7 @@ export function formatMarkdown(result, command = 'difficode') {
       `If you change anything before the ${end}, open another review. The reviewer can then look at the new changes only.`,
       '',
       `Once the work is ${done}, and not before, run \`${command} clean\`. It deletes the stored review and difficode's`,
-      `copies of the reviewed files, never the files of the project.${open.length ? ' Open threads are kept.' : ''}`,
+      `copies of the reviewed files, never the files of the project.${open.length ? ' It also closes these open threads.' : ''}`,
       '',
     );
   } else if (open.length) {

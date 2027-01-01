@@ -2,6 +2,13 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.2.0
+
+- Open threads of a review you approved no longer come back after the work is done. `difficode clean`, which your agent
+  runs after the commit or merge, closes them. Before that, they still come back. Threads of a review with another
+  verdict are kept, and so are comments you did not send.
+- When you approve with open threads, the page and the review your agent gets say so.
+
 ## 1.1.2
 
 - A new button next to a file name, or the `f` key, finds that file in the list on the left. It opens its

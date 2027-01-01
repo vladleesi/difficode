@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { hasOpenWork, isAnswered, openThreads, reconcileDraft } from '../src/rounds.mjs';
+import { hasOpenWork, isAnswered, openThreads, reconcileDraft, withoutApproved } from '../src/rounds.mjs';
 
 const said = (body, author = 'you', extra = {}) => ({ id: `c-${body.length}-${author}`, author, body, at: 1, ...extra });
 const at = (line, side = 'new') => ({ side, line });
@@ -62,7 +62,35 @@ test('only threads the reviewer left open go to the next round', () => {
   assert.deepEqual(open.map((t) => t.id), ['open']);
   assert.equal(open[0].comments[0].sent, true);
   assert.equal(review.threads[0].comments[0].sent, undefined, 'the submitted review itself is left alone');
-  assert.deepEqual(openThreads({ ...review, verdict: 'approve' }), open, 'an approval closes nothing by itself');
+  const approved = openThreads({ ...review, verdict: 'approve' });
+  assert.deepEqual(approved.map((t) => t.id), ['open'], 'an approval closes nothing by itself');
+  assert.equal(approved[0].comments[0].approved, true);
+  assert.deepEqual(openThreads({ verdict: 'changes', threads: approved }), open, 'the last verdict counts');
+});
+
+test('once the work is done, only open threads of an approval are dropped', () => {
+  const ok = { sent: true, approved: true };
+  const approved = (id, extra = {}) => thread(id, { comments: [said('Why?', 'you', ok), said('Because.', 'agent')], ...extra });
+  const more = approved('more', { comments: [said('Why?', 'you', ok), said('And this?')] });
+  const note = thread('note', { comments: [said('fyi', 'agent')] });
+  const keep = [sent('changes'), thread('unsent'), more, note, null, { id: 'damaged' }];
+  const parked = { done: [approved('p1')], waiting: [approved('p2'), sent('p3')], broken: 'x' };
+  const stored = { branch: 'main', summary: 'Half a thought', revision: 'r1', threads: [approved('t1'), ...keep], parked };
+  const before = structuredClone(stored);
+  const { draft, dropped } = withoutApproved(stored);
+  assert.equal(dropped, 3);
+  assert.deepEqual(draft, { ...stored, threads: keep, parked: { waiting: [sent('p3')], broken: 'x' } });
+  assert.deepEqual(stored, before, 'the stored draft itself is left alone');
+  assert.equal(hasOpenWork(withoutApproved({ threads: [approved('t1')], parked: { other: [approved('t2')] } }).draft), false);
+  for (const nothing of [null, {}, { threads: 'broken' }, { threads: [sent('t1')], parked: {} }]) {
+    assert.deepEqual(withoutApproved(nothing), { draft: nothing, dropped: 0 });
+  }
+});
+
+test('the mark of an approval stays when the page saves the review again', async () => {
+  const [open] = openThreads({ verdict: 'approve', threads: [thread('t')] });
+  const { review } = await reconcile({ hashes: { 'a.kt': 'h-a' }, threads: [open] });
+  assert.equal(withoutApproved(review).dropped, 1);
 });
 
 test('an answer is added once in a round, and again in the next one', async () => {

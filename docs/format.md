@@ -102,8 +102,9 @@ Not earlier: when something changes between the approval and the commit, the nex
 it has no "Since last review" and shows the whole change again, and unless threads were open, no file is marked as
 viewed. `difficode wait` can no longer print the old review either.
 
-Open threads and a review that was not sent are kept. The command does nothing while a review is open, and running it
-twice does no harm.
+It also closes the open threads of an approved review, on every branch. Until then, they come back in the next review.
+Open threads of a review with another verdict are kept, and so is everything that was not sent. The command does nothing
+while a review is open, and running it twice does no harm.
 
 ## Output and exit codes
 

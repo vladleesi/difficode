@@ -1,6 +1,6 @@
 // A repository under review by the real command, opened in the real page.
 import { expect, test as base } from '@playwright/test';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -90,10 +90,18 @@ export const test = base.extend({
       return link;
     };
 
+    /** What the agent does once the work is done. The open page is left first. Returns what the command says. */
+    const clean = async () => {
+      await page.goto('about:blank');
+      child.kill();
+      await done;
+      return spawnSync(process.execPath, [BIN, 'clean'], { cwd: repo, encoding: 'utf8' }).stderr;
+    };
+
     const expected = [];
     /** The agent keeps working while the review is open. */
     const edit = (change) => writeFile(path.join(repo, 'app.js'), lines(change));
-    await use({ get done() { return done; }, nextRound, restart, edit, expectError: (pattern) => expected.push(pattern) });
+    await use({ get done() { return done; }, nextRound, restart, edit, clean, expectError: (pattern) => expected.push(pattern) });
 
     // Taken before the server stops: a draft save still on its way would fail after that.
     const logged = errors.filter((text) => !expected.some((pattern) => pattern.test(text)));
