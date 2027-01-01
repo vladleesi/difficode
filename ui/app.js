@@ -1914,7 +1914,7 @@
     if (unsaved) warn(`${plural(unsaved, 'comment box still has', 'comment boxes still have')} unsaved text, which will not be sent.`);
     const open = sent.filter((t) => !t.resolved).length;
     if (S.changed) warn('The code has changed since you opened this page.');
-    if (open && chosenVerdict() === 'approve') recap.append(` ${plural(open, 'open thread does', 'open threads do')} not block the approval, and ${open === 1 ? 'comes' : 'come'} back in the next review.`);
+    if (open && chosenVerdict() === 'approve') recap.append(` ${plural(open, 'open thread does', 'open threads do')} not block the approval. ${open === 1 ? 'It closes' : 'They close'} when your agent runs difficode clean, after the commit or merge.`);
   }
 
   function openFinish() {

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { collect, findGitDir, GitError, hasParent } from './git.mjs';
 import { threadsFromNotes } from './review.mjs';
-import { hasOpenWork, isAnswered, isCarried, reconcileDraft } from './rounds.mjs';
+import { hasOpenWork, isAnswered, isCarried, reconcileDraft, withoutApproved } from './rounds.mjs';
 import { startServer } from './server.mjs';
 import { alive, openStore, RemovedError, SET_ASIDE } from './store.mjs';
 
@@ -530,7 +530,7 @@ async function stop() {
   return stopped ? EXIT.ok : EXIT.noSession;
 }
 
-/** Deletes what difficode stored for this repository. What the reviewer wrote and nobody settled stays. */
+/** Deletes what difficode stored for this repository. What the reviewer wrote stays, unless it was resolved or approved. */
 async function clean() {
   const store = openStore(await findGitDir(process.cwd()));
   const session = await store.readJson('session.json');
@@ -544,12 +544,15 @@ async function clean() {
   await allowed(ask, `delete files in ${store.dir}`);
   await rescueDraft(store);
   const damaged = (await store.names()).filter((name) => SET_ASIDE.test(name));
-  const open = hasOpenWork(await store.readJson('draft.json'));
+  const { draft, dropped } = withoutApproved(await store.readJson('draft.json'));
+  const open = hasOpenWork(draft);
+  if (open && dropped) await allowed(store.write('draft.json', draft), `write files in ${store.dir}`);
   const keep = [...damaged, ...(open ? ['draft.json'] : [])];
   const deleted = await allowed(store.clear(keep), `delete files in ${store.dir}`);
   if (deleted) log(`deleted the stored review and file copies in ${store.dir}.`);
   else if (!keep.length) log('nothing to delete.');
   if (deleted) log('your own files are untouched. The next review shows its whole change, not only what is new.');
+  if (dropped) log(`closed ${dropped} open ${dropped === 1 ? 'thread' : 'threads'} of an approved review.`);
   if (damaged.length) log(`kept ${damaged.join(', ')} in ${store.dir}: damaged comments of an earlier review. Delete it yourself if you do not need them.`);
   if (open) log('kept draft.json: it has open threads or an unsent review. They come back in the next review.');
   return EXIT.ok;

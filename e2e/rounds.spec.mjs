@@ -54,7 +54,7 @@ test('open threads come back with the answers until they are resolved, also afte
   await expect(page.getByRole('radio', { name: 'Request changes' })).toBeChecked();
   await expect(page.locator('#recap')).not.toContainText('approval');
   await page.getByRole('radio', { name: 'Approve' }).check();
-  await expect(page.locator('#recap')).toContainText('1 open thread does not block the approval, and comes back in the next review.');
+  await expect(page.locator('#recap')).toContainText('1 open thread does not block the approval. It closes when your agent runs difficode clean, after the commit or merge.');
   await page.getByRole('button', { name: 'Submit review' }).click();
   await page.getByRole('button', { name: 'Send now and close tab' }).click();
   expect((await review.done).stdout).toContain('# Code review: approved');
@@ -70,6 +70,24 @@ test('open threads come back with the answers until they are resolved, also afte
   await expect(page.locator('.thread')).toHaveCount(0);
   await expect(round).toContainText('changed since.');
   await expect(round).not.toContainText('thread');
+});
+
+test('an approved thread is closed by clean, also when the page saved it again in the next review', async ({ page, review }) => {
+  await comment(page, 30, 'Rename total later.');
+  await page.locator('#finish').click();
+  await page.getByRole('radio', { name: 'Approve' }).check();
+  await page.getByRole('button', { name: 'Submit review' }).click();
+  await page.getByRole('button', { name: 'Send now and close tab' }).click();
+  await expect(page.getByRole('heading', { name: 'Review sent' })).toBeVisible();
+
+  await review.nextRound({ 30: 'const total = sum(30);' }, []);
+  await expect(thread(page, 'Rename total later.')).toBeVisible();
+  const saved = page.waitForResponse((res) => res.url().endsWith('/api/draft') && res.ok());
+  await file(page, 'new.js').getByLabel('Viewed').check();
+  await saved;
+  const said = await review.clean();
+  expect(said).toContain('closed 1 open thread of an approved review.');
+  expect(said).not.toContain('kept');
 });
 
 test('threads from the last review pass the accessibility rules', async ({ page, review }) => {
