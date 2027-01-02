@@ -2,7 +2,12 @@
 
 # difficode
 
-[![CI](https://img.shields.io/github/actions/workflow/status/vladleesi/difficode/ci.yml?branch=main&style=for-the-badge&label=checks)](https://github.com/vladleesi/difficode/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/vladleesi/difficode?style=for-the-badge&color=ffd633)](https://github.com/vladleesi/difficode/releases/latest) [![MIT](https://img.shields.io/github/license/vladleesi/difficode?style=for-the-badge&color=d1382c)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/vladleesi/difficode?style=flat-square&label=Release)](https://github.com/vladleesi/difficode/releases/latest)
+[![Tests on main](https://img.shields.io/github/actions/workflow/status/vladleesi/difficode/ci.yml?branch=main&event=push&label=Tests&style=flat-square)](https://github.com/vladleesi/difficode/actions/workflows/ci.yml?query=branch%3Amain)
+[![npm](https://img.shields.io/badge/npm-CB3837?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/difficode)
+[![Node.js 20.12+](https://img.shields.io/badge/Node.js-20.12%2B-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white)](#start)
+[![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?style=flat-square&logo=javascript&logoColor=black)](https://developer.mozilla.org/docs/Web/JavaScript)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 
 **Your agent changed eight files. Read them like a pull request, before there is one.**
 
